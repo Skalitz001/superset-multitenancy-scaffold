@@ -14,6 +14,7 @@ Verified bridge operations:
 - Superset users list lookup
 - Control-plane instance activation after health check
 - Initial control-plane user to Superset user/role synchronization
+- Local Superset role permission copying from base role to tenant role
 
 Smoke test result:
 
@@ -43,6 +44,6 @@ Next build steps:
 
 1. Add stored encrypted Superset bootstrap credentials or service account credentials.
 2. Add Superset role synchronization from platform roles.
-3. Add Superset permission copying for tenant-specific roles.
-4. Add custom SecurityManager and OIDC mapping.
-5. Automate Superset CLI bootstrap fully.
+3. Add custom SecurityManager and OIDC mapping.
+4. Automate Superset CLI bootstrap fully.
+5. Harden permission sync behind a tenant-local Superset plugin/CLI path.

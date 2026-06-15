@@ -1,5 +1,6 @@
 import logging
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from src.control_plane.app.db.session import get_db
@@ -17,6 +18,8 @@ from src.control_plane.app.schemas.entities import (
     SupersetAdminProbeRequest,
     SupersetHealthRequest,
     SupersetLoginProbeRequest,
+    SupersetRolePermissionSyncRequest,
+    SupersetRolePermissionSyncResponse,
     SupersetUserSyncRequest,
     SupersetUserSyncResponse,
     TenantCreate,
@@ -25,6 +28,7 @@ from src.control_plane.app.schemas.entities import (
     UserRead,
 )
 from src.control_plane.app.services.audit import record_audit_event
+from src.control_plane.app.services.superset_permission_sync import copy_superset_role_permissions_local
 from src.control_plane.app.services.superset_sync import sync_control_plane_user_to_superset
 
 router = APIRouter()
@@ -279,6 +283,32 @@ def sync_user_to_superset(payload: SupersetUserSyncRequest, db: Session = Depend
         "user_id": user.id,
         **sync_result,
     }
+
+
+@router.post("/superset/sync-role-permissions-local", response_model=SupersetRolePermissionSyncResponse)
+def sync_superset_role_permissions_local(payload: SupersetRolePermissionSyncRequest, db: Session = Depends(get_db)):
+    instance = db.get(SupersetInstance, payload.instance_id)
+    if not instance:
+        raise HTTPException(status_code=404, detail="Instance not found")
+    try:
+        sync_result = copy_superset_role_permissions_local(
+            instance,
+            source_role_name=payload.source_role_name,
+            target_role_name=payload.target_role_name,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except SQLAlchemyError as exc:
+        raise HTTPException(status_code=502, detail=f"Superset metadata database error: {exc}") from exc
+    record_audit_event(
+        db,
+        action="superset.role_permissions_synced",
+        target_type="superset_role",
+        target_id=payload.target_role_name,
+        tenant_id=instance.tenant_id,
+        payload=sync_result,
+    )
+    return {"instance_id": instance.id, **sync_result}
 
 
 @router.post("/provisioning/prepare-local", response_model=InstanceRead, status_code=201)

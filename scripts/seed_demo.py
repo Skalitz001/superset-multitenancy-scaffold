@@ -75,9 +75,12 @@ def main():
             defaults={
                 "owner_user_id": super_admin.id,
                 "deployment_type": "dedicated",
-                "metadata_db_ref": "superset_tenant_a",
+                "metadata_db_ref": "postgresql+psycopg://superset:superset@localhost:15432/superset",
             },
         )
+        instance.metadata_db_ref = "postgresql+psycopg://superset:superset@localhost:15432/superset"
+        db.commit()
+
         if tenant_created:
             record_audit_event(db, action="demo.tenant_created", target_type="tenant", target_id=tenant.id, tenant_id=tenant.id)
         if instance_created:

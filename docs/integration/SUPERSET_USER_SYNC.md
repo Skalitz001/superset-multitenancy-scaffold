@@ -53,11 +53,18 @@ Expected first-run response:
 
 Expected later runs return `created_user: false` and `created_role: false` if both already exist.
 
-## Current limitation
+## Permission sync
 
-Tenant-specific roles are created by name but permissions are not copied yet. The next step is to either:
+Tenant-specific roles can now receive permissions copied from a base role using:
 
-- map platform roles directly to built-in Superset roles (`Admin`, `Alpha`, `Gamma`), or
-- copy permissions from a base role into the tenant-specific role.
+```bash
+./scripts/sync_demo_role_permissions.sh
+```
+
+See:
+
+```text
+docs/integration/SUPERSET_ROLE_PERMISSION_SYNC.md
+```
 
 For strict multitenancy, tenant-specific roles plus explicit permission copying/filtering are preferred.

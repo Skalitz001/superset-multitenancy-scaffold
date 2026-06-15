@@ -104,3 +104,19 @@ class SupersetUserSyncResponse(BaseModel):
     superset_role_name: str
     created_user: bool
     created_role: bool
+
+
+class SupersetRolePermissionSyncRequest(BaseModel):
+    instance_id: int
+    source_role_name: str
+    target_role_name: str
+
+
+class SupersetRolePermissionSyncResponse(BaseModel):
+    instance_id: int
+    source_role_name: str
+    target_role_name: str
+    source_permission_count: int
+    target_permission_count_before: int
+    target_permission_count_after: int
+    inserted_permission_count: int

@@ -22,6 +22,7 @@ Implemented endpoints:
 - `POST /superset/login-probe`
 - `POST /superset/admin-probe`
 - `POST /superset/sync-user`
+- `POST /superset/sync-role-permissions-local`
 
 Example dry-run request:
 
@@ -73,6 +74,14 @@ Sync a control-plane user into tenant Superset:
 curl -X POST http://localhost:8080/api/v1/superset/sync-user \
   -H 'content-type: application/json' \
   -d '{"instance_id":1,"user_id":2,"platform_role_id":3,"superset_admin_password":"admin","superset_password":"Manager123!","create_tenant_role":true}'
+```
+
+Copy permissions from a base Superset role into a tenant-specific role, for local/dedicated instances where the control plane can access the Superset metadata DB:
+
+```bash
+curl -X POST http://localhost:8080/api/v1/superset/sync-role-permissions-local \
+  -H 'content-type: application/json' \
+  -d '{"instance_id":1,"source_role_name":"Alpha","target_role_name":"TenantAManager"}'
 ```
 
 Superset admin bridge probe, after tenant Superset is running:
