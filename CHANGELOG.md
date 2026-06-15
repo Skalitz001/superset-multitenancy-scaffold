@@ -16,3 +16,7 @@
 - Added local Superset discovery script and snapshot.
 - Added control-plane prepare-local provisioning endpoint.
 - Added next-step guide for Superset core bridge testing.
+- Verified local Superset bridge against running tenant instance.
+- Added Superset admin probe for users and roles.
+- Added instance activate-if-healthy endpoint.
+- Added integration smoke test script and captured result.

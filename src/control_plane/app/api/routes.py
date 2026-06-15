@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from src.control_plane.app.db.session import get_db
 from src.control_plane.app.integrations.superset_client import SupersetClient, SupersetClientError, SupersetCredentials
-from src.control_plane.app.models.entities import PlatformRole, SupersetInstance, Tenant, User, UserTenantRole
+from src.control_plane.app.models.entities import PlatformRole, Status, SupersetInstance, Tenant, User, UserTenantRole
 from src.control_plane.app.provisioning.local_files import write_tenant_superset_config
 from src.control_plane.app.provisioning.superset import SupersetProvisioner
 from src.control_plane.app.schemas.entities import (
@@ -14,6 +14,7 @@ from src.control_plane.app.schemas.entities import (
     ProvisioningDryRunRequest,
     RoleAssignmentCreate,
     RoleAssignmentRead,
+    SupersetAdminProbeRequest,
     SupersetHealthRequest,
     SupersetLoginProbeRequest,
     TenantCreate,
@@ -96,6 +97,30 @@ def instance_health(instance_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+@router.post("/instances/{instance_id}/activate-if-healthy", response_model=InstanceRead)
+def activate_instance_if_healthy(instance_id: int, db: Session = Depends(get_db)):
+    instance = db.get(SupersetInstance, instance_id)
+    if not instance:
+        raise HTTPException(status_code=404, detail="Instance not found")
+    client = SupersetClient(instance.url)
+    try:
+        client.health()
+    except SupersetClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    instance.status = Status.active
+    db.commit()
+    db.refresh(instance)
+    record_audit_event(
+        db,
+        action="instance.activated",
+        target_type="superset_instance",
+        target_id=instance.id,
+        tenant_id=instance.tenant_id,
+        payload={"url": instance.url},
+    )
+    return instance
+
+
 @router.get("/roles")
 def list_roles(db: Session = Depends(get_db)):
     return db.query(PlatformRole).order_by(PlatformRole.level_rank).all()
@@ -173,6 +198,32 @@ def superset_login_probe(payload: SupersetLoginProbeRequest):
         csrf_token = client.csrf_token(access_token)
         me = client.get_current_user(access_token)
         return {"base_url": payload.base_url, "access_token_ok": True, "csrf_token_ok": bool(csrf_token), "me": me}
+    except SupersetClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/superset/admin-probe")
+def superset_admin_probe(payload: SupersetAdminProbeRequest):
+    client = SupersetClient(payload.base_url)
+    credentials = SupersetCredentials(
+        base_url=payload.base_url,
+        username=payload.username,
+        password=payload.password,
+        provider=payload.provider,
+    )
+    try:
+        access_token = client.login(credentials)
+        result = {
+            "base_url": payload.base_url,
+            "access_token_ok": True,
+            "csrf_token_ok": bool(client.csrf_token(access_token)),
+            "me": client.get_current_user(access_token),
+        }
+        if payload.include_roles:
+            result["roles"] = client.list_roles(access_token)
+        if payload.include_users:
+            result["users"] = client.list_users(access_token)
+        return result
     except SupersetClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 

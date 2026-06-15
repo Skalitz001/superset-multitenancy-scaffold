@@ -1,0 +1,10 @@
+Control plane health:
+{"status":"ok"}
+Registered Superset instance health:
+{"instance_id":1,"base_url":"http://localhost:8088","health":{"status":"OK"}}
+Activate instance if healthy:
+{"tenant_id":1,"owner_user_id":1,"deployment_type":"dedicated","url":"http://localhost:8088","metadata_db_ref":"superset_tenant_a","version":null,"id":1,"status":"active","created_at":"2026-06-15T20:02:32.609170"}
+Superset login bridge probe:
+{"base_url":"http://localhost:8088","access_token_ok":true,"csrf_token_ok":true,"me":{"result":{"email":"admin@superset.com","first_name":"Superset","id":1,"is_active":true,"is_anonymous":false,"last_name":"Admin","login_count":33,"username":"admin"}}}
+Superset admin bridge probe summary:
+{'user_count': 2, 'role_count': 6, 'me': 'admin'}

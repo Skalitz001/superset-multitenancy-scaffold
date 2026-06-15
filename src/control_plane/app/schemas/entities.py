@@ -74,6 +74,11 @@ class SupersetLoginProbeRequest(BaseModel):
     provider: str = "db"
 
 
+class SupersetAdminProbeRequest(SupersetLoginProbeRequest):
+    include_users: bool = True
+    include_roles: bool = True
+
+
 class LocalProvisionPrepareRequest(BaseModel):
     tenant_id: int
     port: int = 8088

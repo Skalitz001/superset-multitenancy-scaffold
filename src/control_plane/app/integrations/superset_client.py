@@ -77,12 +77,21 @@ class SupersetClient:
             raise SupersetClientError(str(exc)) from exc
 
     def get_current_user(self, access_token: str) -> dict[str, Any]:
-        url = f"{self.base_url}/api/v1/me/"
+        return self.authenticated_get(access_token, "/api/v1/me/")
+
+    def list_roles(self, access_token: str) -> dict[str, Any]:
+        return self.authenticated_get(access_token, "/api/v1/security/roles/")
+
+    def list_users(self, access_token: str) -> dict[str, Any]:
+        return self.authenticated_get(access_token, "/api/v1/security/users/")
+
+    def authenticated_get(self, access_token: str, path: str) -> dict[str, Any]:
+        url = f"{self.base_url}{path}"
         headers = {"Authorization": f"Bearer {access_token}"}
         try:
             response = httpx.get(url, headers=headers, timeout=self.timeout)
             response.raise_for_status()
             return response.json()
         except httpx.HTTPError as exc:
-            log.warning("superset_me_failed", extra={"base_url": self.base_url, "error": str(exc)})
+            log.warning("superset_authenticated_get_failed", extra={"base_url": self.base_url, "path": path, "error": str(exc)})
             raise SupersetClientError(str(exc)) from exc
