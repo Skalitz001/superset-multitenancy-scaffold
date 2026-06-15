@@ -1,0 +1,133 @@
+import logging
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+
+from src.control_plane.app.db.session import get_db
+from src.control_plane.app.models.entities import PlatformRole, SupersetInstance, Tenant, User, UserTenantRole
+from src.control_plane.app.provisioning.superset import SupersetProvisioner
+from src.control_plane.app.schemas.entities import (
+    InstanceCreate,
+    InstanceRead,
+    ProvisioningDryRunRequest,
+    RoleAssignmentCreate,
+    RoleAssignmentRead,
+    TenantCreate,
+    TenantRead,
+    UserCreate,
+    UserRead,
+)
+from src.control_plane.app.services.audit import record_audit_event
+
+router = APIRouter()
+log = logging.getLogger("control_plane.api")
+
+
+@router.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+@router.post("/users", response_model=UserRead, status_code=201)
+def create_user(payload: UserCreate, db: Session = Depends(get_db)):
+    if db.query(User).filter(User.email == payload.email).first():
+        raise HTTPException(status_code=409, detail="User email already exists")
+    user = User(**payload.model_dump())
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    record_audit_event(db, action="user.created", target_type="user", target_id=user.id, payload={"email": user.email})
+    return user
+
+
+@router.get("/users", response_model=list[UserRead])
+def list_users(db: Session = Depends(get_db)):
+    return db.query(User).order_by(User.id).all()
+
+
+@router.post("/tenants", response_model=TenantRead, status_code=201)
+def create_tenant(payload: TenantCreate, db: Session = Depends(get_db)):
+    if db.query(Tenant).filter(Tenant.slug == payload.slug).first():
+        raise HTTPException(status_code=409, detail="Tenant slug already exists")
+    tenant = Tenant(**payload.model_dump())
+    db.add(tenant)
+    db.commit()
+    db.refresh(tenant)
+    record_audit_event(db, action="tenant.created", target_type="tenant", target_id=tenant.id, tenant_id=tenant.id, payload={"slug": tenant.slug})
+    return tenant
+
+
+@router.get("/tenants", response_model=list[TenantRead])
+def list_tenants(db: Session = Depends(get_db)):
+    return db.query(Tenant).order_by(Tenant.id).all()
+
+
+@router.post("/instances", response_model=InstanceRead, status_code=201)
+def register_instance(payload: InstanceCreate, db: Session = Depends(get_db)):
+    tenant = db.get(Tenant, payload.tenant_id)
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+    instance = SupersetInstance(**payload.model_dump())
+    db.add(instance)
+    db.commit()
+    db.refresh(instance)
+    record_audit_event(db, action="instance.registered", target_type="superset_instance", target_id=instance.id, tenant_id=instance.tenant_id, payload={"url": instance.url})
+    return instance
+
+
+@router.get("/instances", response_model=list[InstanceRead])
+def list_instances(db: Session = Depends(get_db)):
+    return db.query(SupersetInstance).order_by(SupersetInstance.id).all()
+
+
+@router.get("/roles")
+def list_roles(db: Session = Depends(get_db)):
+    return db.query(PlatformRole).order_by(PlatformRole.level_rank).all()
+
+
+@router.post("/role-assignments", response_model=RoleAssignmentRead, status_code=201)
+def assign_role(payload: RoleAssignmentCreate, db: Session = Depends(get_db)):
+    if not db.get(User, payload.user_id):
+        raise HTTPException(status_code=404, detail="User not found")
+    if not db.get(Tenant, payload.tenant_id):
+        raise HTTPException(status_code=404, detail="Tenant not found")
+    if not db.get(PlatformRole, payload.role_id):
+        raise HTTPException(status_code=404, detail="Role not found")
+
+    existing = (
+        db.query(UserTenantRole)
+        .filter(
+            UserTenantRole.user_id == payload.user_id,
+            UserTenantRole.tenant_id == payload.tenant_id,
+            UserTenantRole.role_id == payload.role_id,
+        )
+        .first()
+    )
+    if existing:
+        raise HTTPException(status_code=409, detail="Role assignment already exists")
+
+    assignment = UserTenantRole(**payload.model_dump())
+    db.add(assignment)
+    db.commit()
+    db.refresh(assignment)
+    record_audit_event(
+        db,
+        action="role.assigned",
+        target_type="user_tenant_role",
+        target_id=assignment.id,
+        actor_user_id=payload.assigned_by,
+        tenant_id=payload.tenant_id,
+        payload={"user_id": payload.user_id, "role_id": payload.role_id},
+    )
+    return assignment
+
+
+@router.get("/role-assignments", response_model=list[RoleAssignmentRead])
+def list_role_assignments(db: Session = Depends(get_db)):
+    return db.query(UserTenantRole).order_by(UserTenantRole.id).all()
+
+
+@router.post("/provisioning/dry-run")
+def provisioning_dry_run(payload: ProvisioningDryRunRequest):
+    provisioner = SupersetProvisioner()
+    plan = provisioner.build_plan(tenant_slug=payload.tenant_slug, deployment_type=payload.deployment_type)
+    return provisioner.dry_run(plan)

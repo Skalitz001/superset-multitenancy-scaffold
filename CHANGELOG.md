@@ -1,0 +1,11 @@
+# Changelog
+
+## 0.1.0 - Initial scaffold
+- Added FastAPI control-plane skeleton.
+- Added tenant/user/role/instance registry models.
+- Added structured rotating file logging.
+- Added project documentation and scripts.
+- Switched default persistence to local PostgreSQL.
+- Added role assignment endpoints.
+- Added tenant hierarchy helper service.
+- Added dry-run Superset provisioning abstraction and documentation.
