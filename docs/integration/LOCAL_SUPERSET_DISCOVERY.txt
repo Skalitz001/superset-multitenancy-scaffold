@@ -10,6 +10,8 @@ Local modified files:
 ?? command.txt
 ?? commands.txt
 
+Superset CLI on PATH: not-found
+
 Compose files:
 ./docker-compose-image-tag.yml
 ./docker-compose-light.yml

@@ -19,6 +19,9 @@ echo "Local modified files:"
 git status --short 2>/dev/null || true
 echo
 
+echo "Superset CLI on PATH: $(command -v superset || echo not-found)"
+echo
+
 echo "Compose files:"
 find . -maxdepth 2 \( -name '*compose*.yml' -o -name '*compose*.yaml' \) -print | sort
 echo
