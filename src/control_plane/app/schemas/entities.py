@@ -67,6 +67,13 @@ class SupersetHealthRequest(BaseModel):
     base_url: str
 
 
+class SupersetLoginProbeRequest(BaseModel):
+    base_url: str
+    username: str
+    password: str
+    provider: str = "db"
+
+
 class LocalProvisionPrepareRequest(BaseModel):
     tenant_id: int
     port: int = 8088

@@ -11,12 +11,14 @@ Implemented endpoints:
 - `GET /tenants`
 - `POST /instances`
 - `GET /instances`
+- `GET /instances/{instance_id}/health`
 - `GET /roles`
 - `POST /role-assignments`
 - `GET /role-assignments`
 - `POST /provisioning/dry-run`
 - `POST /provisioning/prepare-local`
 - `POST /superset/health`
+- `POST /superset/login-probe`
 
 Example dry-run request:
 
@@ -34,12 +36,26 @@ curl -X POST http://localhost:8080/api/v1/provisioning/prepare-local \
   -d '{"tenant_id":1,"port":8088,"deployment_type":"dedicated"}'
 ```
 
+Check registered instance health by ID:
+
+```bash
+curl http://localhost:8080/api/v1/instances/1/health
+```
+
 Superset health check example:
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/superset/health \
   -H 'content-type: application/json' \
   -d '{"base_url":"http://localhost:8088"}'
+```
+
+Superset login bridge probe, after tenant Superset is running:
+
+```bash
+curl -X POST http://localhost:8080/api/v1/superset/login-probe \
+  -H 'content-type: application/json' \
+  -d '{"base_url":"http://localhost:8088","username":"admin","password":"admin"}'
 ```
 
 This is an initial registry API. Real authentication, authorization enforcement, live Superset provisioning, and SSO integration are the next implementation steps.

@@ -8,10 +8,13 @@ run:
 	. .venv/bin/activate && uvicorn src.control_plane.app.main:app --reload --host 0.0.0.0 --port 8080
 
 test:
-	. .venv/bin/activate && pytest -q
+	. .venv/bin/activate && PYTHONPATH=. pytest -q
 
 init-db:
-	. .venv/bin/activate && python scripts/init_db.py
+	. .venv/bin/activate && PYTHONPATH=. python scripts/init_db.py
+
+seed-demo:
+	. .venv/bin/activate && PYTHONPATH=. python scripts/seed_demo.py
 
 git-init:
 	git init

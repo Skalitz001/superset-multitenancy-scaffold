@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from src.control_plane.app.db.session import get_db
-from src.control_plane.app.integrations.superset_client import SupersetClient, SupersetClientError
+from src.control_plane.app.integrations.superset_client import SupersetClient, SupersetClientError, SupersetCredentials
 from src.control_plane.app.models.entities import PlatformRole, SupersetInstance, Tenant, User, UserTenantRole
 from src.control_plane.app.provisioning.local_files import write_tenant_superset_config
 from src.control_plane.app.provisioning.superset import SupersetProvisioner
@@ -15,6 +15,7 @@ from src.control_plane.app.schemas.entities import (
     RoleAssignmentCreate,
     RoleAssignmentRead,
     SupersetHealthRequest,
+    SupersetLoginProbeRequest,
     TenantCreate,
     TenantRead,
     UserCreate,
@@ -83,6 +84,18 @@ def list_instances(db: Session = Depends(get_db)):
     return db.query(SupersetInstance).order_by(SupersetInstance.id).all()
 
 
+@router.get("/instances/{instance_id}/health")
+def instance_health(instance_id: int, db: Session = Depends(get_db)):
+    instance = db.get(SupersetInstance, instance_id)
+    if not instance:
+        raise HTTPException(status_code=404, detail="Instance not found")
+    client = SupersetClient(instance.url)
+    try:
+        return {"instance_id": instance.id, "base_url": instance.url, "health": client.health()}
+    except SupersetClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
 @router.get("/roles")
 def list_roles(db: Session = Depends(get_db)):
     return db.query(PlatformRole).order_by(PlatformRole.level_rank).all()
@@ -142,6 +155,24 @@ def superset_health(payload: SupersetHealthRequest):
     client = SupersetClient(payload.base_url)
     try:
         return {"base_url": payload.base_url, "health": client.health()}
+    except SupersetClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/superset/login-probe")
+def superset_login_probe(payload: SupersetLoginProbeRequest):
+    client = SupersetClient(payload.base_url)
+    credentials = SupersetCredentials(
+        base_url=payload.base_url,
+        username=payload.username,
+        password=payload.password,
+        provider=payload.provider,
+    )
+    try:
+        access_token = client.login(credentials)
+        csrf_token = client.csrf_token(access_token)
+        me = client.get_current_user(access_token)
+        return {"base_url": payload.base_url, "access_token_ok": True, "csrf_token_ok": bool(csrf_token), "me": me}
     except SupersetClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 

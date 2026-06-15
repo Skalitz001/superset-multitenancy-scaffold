@@ -19,10 +19,16 @@ API docs will be available at:
 
 ## PostgreSQL
 
-Default local database URL:
+Default example database URL:
 
 ```text
 postgresql+psycopg://postgres:postgres@localhost:5432/superset_control_plane
+```
+
+This machine is currently using local peer auth successfully with:
+
+```text
+postgresql+psycopg:///superset_control_plane
 ```
 
 If your local PostgreSQL uses peer auth or a different password, update `.env`.

@@ -61,3 +61,28 @@ class SupersetClient:
         except httpx.HTTPError as exc:
             log.warning("superset_login_failed", extra={"base_url": self.base_url, "error": str(exc)})
             raise SupersetClientError(str(exc)) from exc
+
+    def csrf_token(self, access_token: str) -> str:
+        url = f"{self.base_url}/api/v1/security/csrf_token/"
+        headers = {"Authorization": f"Bearer {access_token}"}
+        try:
+            response = httpx.get(url, headers=headers, timeout=self.timeout)
+            response.raise_for_status()
+            token = response.json().get("result")
+            if not token:
+                raise SupersetClientError("Superset CSRF response did not include result")
+            return token
+        except httpx.HTTPError as exc:
+            log.warning("superset_csrf_failed", extra={"base_url": self.base_url, "error": str(exc)})
+            raise SupersetClientError(str(exc)) from exc
+
+    def get_current_user(self, access_token: str) -> dict[str, Any]:
+        url = f"{self.base_url}/api/v1/me/"
+        headers = {"Authorization": f"Bearer {access_token}"}
+        try:
+            response = httpx.get(url, headers=headers, timeout=self.timeout)
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPError as exc:
+            log.warning("superset_me_failed", extra={"base_url": self.base_url, "error": str(exc)})
+            raise SupersetClientError(str(exc)) from exc

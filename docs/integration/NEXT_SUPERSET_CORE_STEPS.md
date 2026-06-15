@@ -42,7 +42,11 @@ and registers the intended Superset URL in the control-plane DB.
 ./scripts/superset/bootstrap_tenant_instance.sh tenant-a 8088
 ```
 
-Then run the printed Superset commands from your Superset environment.
+Then run the printed Superset commands from your Superset environment. On this machine the generated metadata URI uses local peer auth:
+
+```text
+postgresql+psycopg2:///superset_tenant_a
+```
 
 ## Step 5: Verify bridge
 
