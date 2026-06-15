@@ -1,0 +1,74 @@
+# Apache Superset Core Integration Plan
+
+This document describes the bridge between the control plane and your local Superset checkout at `/home/desktop/superset`.
+
+## Current status
+
+Implemented now:
+
+- Control-plane PostgreSQL registry
+- Tenant/user/role/instance APIs
+- Audit logging
+- Dry-run provisioning plan
+- Tenant Superset config rendering
+- Local tenant metadata DB bootstrap helper
+- Minimal Superset REST client with health/login foundations
+
+## Local integration preparation
+
+Generate tenant config and metadata DB:
+
+```bash
+cd /home/desktop/superset-multitenancy-scaffold
+./scripts/superset/bootstrap_tenant_instance.sh tenant-a 8088
+```
+
+The script prints environment variables and Superset commands to run from your Superset environment.
+
+## Manual Superset core run sequence
+
+From your existing Superset environment, usually `/home/desktop/superset`:
+
+```bash
+export SUPERSET_CONFIG_PATH="/home/desktop/superset-multitenancy-scaffold/config/superset/tenant-a/superset_config.py"
+export SUPERSET_SECRET_KEY="change-me-tenant-a"
+export SUPERSET_METADATA_DATABASE_URI="postgresql+psycopg://postgres:postgres@localhost:5432/superset_tenant_a"
+export SUPERSET_WEBSERVER_PORT="8088"
+superset db upgrade
+superset fab create-admin --username admin --firstname Tenant --lastname Admin --email admin@tenant-a.local --password admin
+superset init
+superset run -p 8088 --with-threads --reload --debugger
+```
+
+Then test from the control plane:
+
+```bash
+curl -X POST http://localhost:8080/api/v1/superset/health \
+  -H 'content-type: application/json' \
+  -d '{"base_url":"http://localhost:8088"}'
+```
+
+## Next integration tasks
+
+1. Detect how `/home/desktop/superset` is installed/running locally.
+2. Convert manual bootstrap commands into an executable provisioner.
+3. Add Superset REST client methods for:
+   - login
+   - CSRF token retrieval
+   - user creation
+   - role lookup/creation
+   - database registration
+   - dashboard import/export
+4. Add tenant-aware custom SecurityManager template.
+5. Add OIDC/Keycloak/Auth integration.
+6. Add reverse proxy routing for tenant subdomains.
+
+## Integration principle
+
+Avoid modifying Superset core unless necessary. Prefer:
+
+- `superset_config.py`
+- custom SecurityManager
+- Superset REST API
+- Superset CLI
+- deployment/config automation

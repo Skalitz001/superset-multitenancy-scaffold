@@ -1,0 +1,63 @@
+import logging
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+
+log = logging.getLogger("control_plane.superset_client")
+
+
+@dataclass(frozen=True)
+class SupersetCredentials:
+    base_url: str
+    username: str
+    password: str
+    provider: str = "db"
+
+
+class SupersetClientError(RuntimeError):
+    pass
+
+
+class SupersetClient:
+    """Small Apache Superset REST client for post-provision bootstrap tasks.
+
+    This is intentionally minimal. It supports health checks and login token
+    acquisition first; role/user/database automation will build on this class.
+    """
+
+    def __init__(self, base_url: str, timeout: float = 20.0):
+        self.base_url = base_url.rstrip("/")
+        self.timeout = timeout
+
+    def health(self) -> dict[str, Any]:
+        url = f"{self.base_url}/health"
+        try:
+            response = httpx.get(url, timeout=self.timeout)
+            response.raise_for_status()
+            try:
+                return response.json()
+            except ValueError:
+                return {"status": response.text or "ok"}
+        except httpx.HTTPError as exc:
+            log.warning("superset_health_failed", extra={"base_url": self.base_url, "error": str(exc)})
+            raise SupersetClientError(str(exc)) from exc
+
+    def login(self, credentials: SupersetCredentials) -> str:
+        url = f"{self.base_url}/api/v1/security/login"
+        payload = {
+            "username": credentials.username,
+            "password": credentials.password,
+            "provider": credentials.provider,
+            "refresh": True,
+        }
+        try:
+            response = httpx.post(url, json=payload, timeout=self.timeout)
+            response.raise_for_status()
+            token = response.json().get("access_token")
+            if not token:
+                raise SupersetClientError("Superset login response did not include access_token")
+            return token
+        except httpx.HTTPError as exc:
+            log.warning("superset_login_failed", extra={"base_url": self.base_url, "error": str(exc)})
+            raise SupersetClientError(str(exc)) from exc

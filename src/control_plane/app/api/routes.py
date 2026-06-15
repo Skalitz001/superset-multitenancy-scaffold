@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from src.control_plane.app.db.session import get_db
+from src.control_plane.app.integrations.superset_client import SupersetClient, SupersetClientError
 from src.control_plane.app.models.entities import PlatformRole, SupersetInstance, Tenant, User, UserTenantRole
 from src.control_plane.app.provisioning.superset import SupersetProvisioner
 from src.control_plane.app.schemas.entities import (
@@ -11,6 +12,7 @@ from src.control_plane.app.schemas.entities import (
     ProvisioningDryRunRequest,
     RoleAssignmentCreate,
     RoleAssignmentRead,
+    SupersetHealthRequest,
     TenantCreate,
     TenantRead,
     UserCreate,
@@ -131,3 +133,12 @@ def provisioning_dry_run(payload: ProvisioningDryRunRequest):
     provisioner = SupersetProvisioner()
     plan = provisioner.build_plan(tenant_slug=payload.tenant_slug, deployment_type=payload.deployment_type)
     return provisioner.dry_run(plan)
+
+
+@router.post("/superset/health")
+def superset_health(payload: SupersetHealthRequest):
+    client = SupersetClient(payload.base_url)
+    try:
+        return {"base_url": payload.base_url, "health": client.health()}
+    except SupersetClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc

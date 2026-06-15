@@ -61,3 +61,7 @@ class RoleAssignmentRead(RoleAssignmentCreate):
 class ProvisioningDryRunRequest(BaseModel):
     tenant_slug: str
     deployment_type: str = "dedicated"
+
+
+class SupersetHealthRequest(BaseModel):
+    base_url: str
