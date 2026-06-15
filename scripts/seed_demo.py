@@ -42,12 +42,27 @@ def main():
             defaults={"name": "Tenant A", "owner_user_id": super_admin.id},
         )
         admin_role = db.query(PlatformRole).filter_by(name="Admin").one()
+        manager_role = db.query(PlatformRole).filter_by(name="Manager").one()
         assignment, _ = get_or_create(
             db,
             UserTenantRole,
             user_id=super_admin.id,
             tenant_id=tenant.id,
             role_id=admin_role.id,
+            defaults={"assigned_by": super_admin.id},
+        )
+        manager, _ = get_or_create(
+            db,
+            User,
+            email="manager.tenant.a@example.local",
+            defaults={"display_name": "Tenant A Manager", "created_by": super_admin.id},
+        )
+        manager_assignment, _ = get_or_create(
+            db,
+            UserTenantRole,
+            user_id=manager.id,
+            tenant_id=tenant.id,
+            role_id=manager_role.id,
             defaults={"assigned_by": super_admin.id},
         )
 
@@ -72,6 +87,8 @@ def main():
         print(f"user_id={super_admin.id} email={super_admin.email}")
         print(f"tenant_id={tenant.id} slug={tenant.slug}")
         print(f"role_assignment_id={assignment.id}")
+        print(f"manager_user_id={manager.id} email={manager.email}")
+        print(f"manager_role_id={manager_role.id} role_assignment_id={manager_assignment.id}")
         print(f"instance_id={instance.id} url={instance.url}")
         print(f"tenant_config={config_path}")
     finally:

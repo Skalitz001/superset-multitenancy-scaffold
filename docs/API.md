@@ -21,6 +21,7 @@ Implemented endpoints:
 - `POST /superset/health`
 - `POST /superset/login-probe`
 - `POST /superset/admin-probe`
+- `POST /superset/sync-user`
 
 Example dry-run request:
 
@@ -64,6 +65,14 @@ Superset login bridge probe, after tenant Superset is running:
 curl -X POST http://localhost:8080/api/v1/superset/login-probe \
   -H 'content-type: application/json' \
   -d '{"base_url":"http://localhost:8088","username":"admin","password":"admin"}'
+```
+
+Sync a control-plane user into tenant Superset:
+
+```bash
+curl -X POST http://localhost:8080/api/v1/superset/sync-user \
+  -H 'content-type: application/json' \
+  -d '{"instance_id":1,"user_id":2,"platform_role_id":3,"superset_admin_password":"admin","superset_password":"Manager123!","create_tenant_role":true}'
 ```
 
 Superset admin bridge probe, after tenant Superset is running:

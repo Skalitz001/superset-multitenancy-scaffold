@@ -83,3 +83,24 @@ class LocalProvisionPrepareRequest(BaseModel):
     tenant_id: int
     port: int = 8088
     deployment_type: str = "dedicated"
+
+
+class SupersetUserSyncRequest(BaseModel):
+    instance_id: int
+    user_id: int
+    platform_role_id: int
+    superset_admin_username: str = "admin"
+    superset_admin_password: str
+    superset_admin_provider: str = "db"
+    superset_password: str
+    create_tenant_role: bool = True
+
+
+class SupersetUserSyncResponse(BaseModel):
+    instance_id: int
+    user_id: int
+    superset_user_id: int | None
+    superset_role_id: int
+    superset_role_name: str
+    created_user: bool
+    created_role: bool

@@ -1,0 +1,1 @@
+{"instance_id":1,"user_id":2,"superset_user_id":4,"superset_role_id":8,"superset_role_name":"TenantAManager","created_user":true,"created_role":true}

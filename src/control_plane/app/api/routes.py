@@ -17,12 +17,15 @@ from src.control_plane.app.schemas.entities import (
     SupersetAdminProbeRequest,
     SupersetHealthRequest,
     SupersetLoginProbeRequest,
+    SupersetUserSyncRequest,
+    SupersetUserSyncResponse,
     TenantCreate,
     TenantRead,
     UserCreate,
     UserRead,
 )
 from src.control_plane.app.services.audit import record_audit_event
+from src.control_plane.app.services.superset_sync import sync_control_plane_user_to_superset
 
 router = APIRouter()
 log = logging.getLogger("control_plane.api")
@@ -226,6 +229,56 @@ def superset_admin_probe(payload: SupersetAdminProbeRequest):
         return result
     except SupersetClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/superset/sync-user", response_model=SupersetUserSyncResponse)
+def sync_user_to_superset(payload: SupersetUserSyncRequest, db: Session = Depends(get_db)):
+    instance = db.get(SupersetInstance, payload.instance_id)
+    if not instance:
+        raise HTTPException(status_code=404, detail="Instance not found")
+    user = db.get(User, payload.user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    platform_role = db.get(PlatformRole, payload.platform_role_id)
+    if not platform_role:
+        raise HTTPException(status_code=404, detail="Platform role not found")
+
+    try:
+        sync_result = sync_control_plane_user_to_superset(
+            db,
+            instance=instance,
+            user=user,
+            platform_role=platform_role,
+            admin_username=payload.superset_admin_username,
+            admin_password=payload.superset_admin_password,
+            admin_provider=payload.superset_admin_provider,
+            superset_password=payload.superset_password,
+            create_tenant_role=payload.create_tenant_role,
+        )
+    except (SupersetClientError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    record_audit_event(
+        db,
+        action="superset.user_synced",
+        target_type="superset_user",
+        target_id=sync_result["superset_user_id"],
+        actor_user_id=None,
+        tenant_id=instance.tenant_id,
+        payload={
+            "control_plane_user_id": user.id,
+            "instance_id": instance.id,
+            "superset_role_id": sync_result["superset_role_id"],
+            "superset_role_name": sync_result["superset_role_name"],
+            "created_user": sync_result["created_user"],
+            "created_role": sync_result["created_role"],
+        },
+    )
+    return {
+        "instance_id": instance.id,
+        "user_id": user.id,
+        **sync_result,
+    }
 
 
 @router.post("/provisioning/prepare-local", response_model=InstanceRead, status_code=201)

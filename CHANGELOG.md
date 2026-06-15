@@ -20,3 +20,5 @@
 - Added Superset admin probe for users and roles.
 - Added instance activate-if-healthy endpoint.
 - Added integration smoke test script and captured result.
+- Added initial control-plane user to Superset user/role sync.
+- Added demo sync script and verification documentation.
