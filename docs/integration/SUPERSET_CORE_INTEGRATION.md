@@ -12,7 +12,24 @@ Implemented now:
 - Dry-run provisioning plan
 - Tenant Superset config rendering
 - Local tenant metadata DB bootstrap helper
+- Control-plane endpoint to prepare local tenant config and register the instance
 - Minimal Superset REST client with health/login foundations
+
+## Local Superset discovery
+
+The local Superset checkout was inspected and found at:
+
+```text
+/home/desktop/superset
+```
+
+Discovery snapshot is stored in:
+
+```text
+docs/integration/LOCAL_SUPERSET_DISCOVERY.txt
+```
+
+Important observation: the Superset checkout currently has local modifications. Do not overwrite them casually.
 
 ## Local integration preparation
 
@@ -38,6 +55,14 @@ superset db upgrade
 superset fab create-admin --username admin --firstname Tenant --lastname Admin --email admin@tenant-a.local --password admin
 superset init
 superset run -p 8088 --with-threads --reload --debugger
+```
+
+Alternatively, after creating a tenant through the control-plane API, prepare local config and register the instance:
+
+```bash
+curl -X POST http://localhost:8080/api/v1/provisioning/prepare-local \
+  -H 'content-type: application/json' \
+  -d '{"tenant_id":1,"port":8088,"deployment_type":"dedicated"}'
 ```
 
 Then test from the control plane:

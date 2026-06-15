@@ -65,3 +65,9 @@ class ProvisioningDryRunRequest(BaseModel):
 
 class SupersetHealthRequest(BaseModel):
     base_url: str
+
+
+class LocalProvisionPrepareRequest(BaseModel):
+    tenant_id: int
+    port: int = 8088
+    deployment_type: str = "dedicated"

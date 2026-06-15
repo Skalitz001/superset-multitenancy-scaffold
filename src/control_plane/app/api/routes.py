@@ -5,10 +5,12 @@ from sqlalchemy.orm import Session
 from src.control_plane.app.db.session import get_db
 from src.control_plane.app.integrations.superset_client import SupersetClient, SupersetClientError
 from src.control_plane.app.models.entities import PlatformRole, SupersetInstance, Tenant, User, UserTenantRole
+from src.control_plane.app.provisioning.local_files import write_tenant_superset_config
 from src.control_plane.app.provisioning.superset import SupersetProvisioner
 from src.control_plane.app.schemas.entities import (
     InstanceCreate,
     InstanceRead,
+    LocalProvisionPrepareRequest,
     ProvisioningDryRunRequest,
     RoleAssignmentCreate,
     RoleAssignmentRead,
@@ -142,3 +144,33 @@ def superset_health(payload: SupersetHealthRequest):
         return {"base_url": payload.base_url, "health": client.health()}
     except SupersetClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/provisioning/prepare-local", response_model=InstanceRead, status_code=201)
+def prepare_local_superset_instance(payload: LocalProvisionPrepareRequest, db: Session = Depends(get_db)):
+    tenant = db.get(Tenant, payload.tenant_id)
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+
+    config_path = write_tenant_superset_config(tenant_slug=tenant.slug, port=payload.port)
+    metadata_db_ref = f"superset_{tenant.slug.replace('-', '_')}"
+    instance = SupersetInstance(
+        tenant_id=tenant.id,
+        owner_user_id=tenant.owner_user_id,
+        deployment_type=payload.deployment_type,
+        url=f"http://localhost:{payload.port}",
+        metadata_db_ref=metadata_db_ref,
+        version=None,
+    )
+    db.add(instance)
+    db.commit()
+    db.refresh(instance)
+    record_audit_event(
+        db,
+        action="instance.local_prepared",
+        target_type="superset_instance",
+        target_id=instance.id,
+        tenant_id=tenant.id,
+        payload={"config_path": str(config_path), "metadata_db_ref": metadata_db_ref, "port": payload.port},
+    )
+    return instance

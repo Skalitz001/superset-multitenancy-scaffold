@@ -13,3 +13,6 @@
 - Added Superset health-check endpoint.
 - Added tenant Superset config renderer and bootstrap helper script.
 - Added Superset core integration guide.
+- Added local Superset discovery script and snapshot.
+- Added control-plane prepare-local provisioning endpoint.
+- Added next-step guide for Superset core bridge testing.

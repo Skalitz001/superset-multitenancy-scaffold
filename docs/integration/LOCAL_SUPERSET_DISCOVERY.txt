@@ -1,0 +1,25 @@
+Superset directory: /home/desktop/superset
+Git branch: master
+Git commit: 5da63d716b
+
+Local modified files:
+ M docker-compose.yml
+ M docker/.env
+ M docker/pythonpath_dev/superset_config.py
+ M scripts/docker-compose-up.sh
+?? command.txt
+?? commands.txt
+
+Compose files:
+./docker-compose-image-tag.yml
+./docker-compose-light.yml
+./docker-compose-non-dev.yml
+./docker-compose.yml
+
+Superset docker config files:
+docker/.env
+docker/.env-local.example
+docker/pythonpath_dev/__pycache__/superset_config.cpython-311.pyc
+docker/pythonpath_dev/superset_config_docker_light.py
+docker/pythonpath_dev/superset_config_local.example
+docker/pythonpath_dev/superset_config.py
