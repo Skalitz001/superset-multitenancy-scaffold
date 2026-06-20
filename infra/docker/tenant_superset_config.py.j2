@@ -1,0 +1,124 @@
+{% set slug = tenant_slug %}
+{% set slug_under = tenant_slug_under | default(tenant_slug | replace('-', '_')) %}
+{% set r_db = redis_db | default(0) %}
+{% set secret = superset_secret_key | default(secret_key) %}
+{% set guest_secret = guest_token_secret | default(superset_guest_token_jwt_secret) | default(secret) %}
+{% set db_user = database_user | default('superset') %}
+{% set db_pass = database_password | default('superset') %}
+{% set db_host = database_host | default('superset-db-1') %}
+{% set db_port = database_port | default('5432') %}
+{% set db_name = metadata_db | default(metadata_db_name) | default('superset_' ~ slug_under) %}
+{% set db_uri = database_uri | default('postgresql+psycopg2://' ~ db_user ~ ':' ~ db_pass ~ '@' ~ db_host ~ ':' ~ db_port ~ '/' ~ db_name) %}
+{% set r_host = redis_host | default('superset-redis-1') %}
+{% set r_port = redis_port | default('6379') %}
+"""Generated Superset config for tenant: {{ slug }}.
+Do not commit generated tenant configs if they contain secrets.
+"""
+import os
+import logging
+
+logger = logging.getLogger(__name__)
+
+SECRET_KEY = os.environ.get("SUPERSET_SECRET_KEY", "{{ secret }}")
+GUEST_TOKEN_JWT_SECRET = os.environ.get("SUPERSET_GUEST_TOKEN_JWT_SECRET", "{{ guest_secret }}")
+GUEST_TOKEN_JWT_EXP_SECONDS = 300
+
+# Metadata database URI connecting to shared DB via host mapping
+SQLALCHEMY_DATABASE_URI = os.environ.get("SUPERSET_METADATA_DATABASE_URI", "{{ db_uri }}")
+
+SUPERSET_WEBSERVER_PORT = 8088
+
+# Cache isolation via dedicated Redis database IDs
+REDIS_HOST = os.environ.get("REDIS_HOST", "{{ r_host }}")
+REDIS_PORT = os.environ.get("REDIS_PORT", "{{ r_port }}")
+REDIS_DB = int(os.environ.get("REDIS_DB", "{{ r_db }}"))
+
+CACHE_CONFIG = {
+    "CACHE_TYPE": "RedisCache",
+    "CACHE_DEFAULT_TIMEOUT": 86400,
+    "CACHE_KEY_PREFIX": "{{ slug }}_cache_",
+    "CACHE_REDIS_HOST": REDIS_HOST,
+    "CACHE_REDIS_PORT": REDIS_PORT,
+    "CACHE_REDIS_DB": REDIS_DB,
+}
+DATA_CACHE_CONFIG = {
+    "CACHE_TYPE": "RedisCache",
+    "CACHE_DEFAULT_TIMEOUT": 86400,
+    "CACHE_KEY_PREFIX": "{{ slug }}_data_cache_",
+    "CACHE_REDIS_HOST": REDIS_HOST,
+    "CACHE_REDIS_PORT": REDIS_PORT,
+    "CACHE_REDIS_DB": REDIS_DB,
+}
+FILTER_STATE_CACHE_CONFIG = {
+    "CACHE_TYPE": "RedisCache",
+    "CACHE_DEFAULT_TIMEOUT": 86400,
+    "CACHE_KEY_PREFIX": "{{ slug }}_filter_state_",
+    "CACHE_REDIS_HOST": REDIS_HOST,
+    "CACHE_REDIS_PORT": REDIS_PORT,
+    "CACHE_REDIS_DB": REDIS_DB,
+}
+EXPLORE_FORM_DATA_CACHE_CONFIG = {
+    "CACHE_TYPE": "RedisCache",
+    "CACHE_DEFAULT_TIMEOUT": 86400,
+    "CACHE_KEY_PREFIX": "{{ slug }}_explore_form_data_",
+    "CACHE_REDIS_HOST": REDIS_HOST,
+    "CACHE_REDIS_PORT": REDIS_PORT,
+    "CACHE_REDIS_DB": REDIS_DB,
+}
+
+class CeleryConfig:
+    broker_url = f"redis://{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}"
+    imports = (
+        "superset.sql_lab",
+        "superset.tasks.scheduler",
+        "superset.tasks.thumbnails",
+        "superset.tasks.cache",
+    )
+    result_backend = f"redis://{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}"
+    worker_prefetch_multiplier = 1
+    task_acks_late = True
+
+CELERY_CONFIG = CeleryConfig
+
+FEATURE_FLAGS = {
+    "EMBEDDED_SUPERSET": True,
+    "DASHBOARD_RBAC": True,
+}
+
+# Disable Talisman for embedding capability inside Control Plane UI
+TALISMAN_ENABLED = False
+TALISMAN_CONFIG = {
+    "content_security_policy": {
+        "frame-ancestors": [
+            "'self'",
+            "http://localhost:8080",  # Control plane UI
+            "http://localhost:5173",  # Local development frontend
+        ],
+    }
+}
+
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SECURE = False  # Set True in production with SSL
+SESSION_COOKIE_SAMESITE = "Lax"
+
+# Control-plane Security integration hook
+ENABLE_CONTROL_PLANE_SECURITY_MANAGER = os.environ.get("ENABLE_CONTROL_PLANE_SECURITY_MANAGER", "true").lower() in {"1", "true", "yes", "on"}
+
+if ENABLE_CONTROL_PLANE_SECURITY_MANAGER:
+    try:
+        from control_plane_security import ControlPlaneSecurityManager, role_mapping_from_context, load_control_plane_security_context
+        CUSTOM_SECURITY_MANAGER = ControlPlaneSecurityManager
+        AUTH_ROLES_MAPPING = role_mapping_from_context()
+        AUTH_ROLES_SYNC_AT_LOGIN = os.environ.get("CONTROL_PLANE_SYNC_ROLES_ON_LOGIN", "true").lower() in {"1", "true", "yes", "on"}
+        
+        try:
+            _context = load_control_plane_security_context()
+            if _context and "feature_flags" in _context:
+                FEATURE_FLAGS.update(_context["feature_flags"])
+        except Exception as e:
+            logger.warning(f"Could not load control plane context: {e}")
+            
+        logger.info("Control plane integration initialized successfully for tenant: {{ slug }}")
+    except ImportError:
+        logger.warning("control_plane_security module not found, custom security manager disabled.")
+        pass

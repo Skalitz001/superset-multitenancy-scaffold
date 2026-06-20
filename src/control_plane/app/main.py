@@ -1,5 +1,8 @@
 import logging
+from pathlib import Path
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from src.control_plane.app.api.routes import router
 from src.control_plane.app.core.config import get_settings
@@ -11,6 +14,14 @@ log = logging.getLogger("control_plane")
 
 app = FastAPI(title=settings.app_name, version="0.1.0")
 app.include_router(router, prefix="/api/v1")
+
+static_dir = Path(__file__).resolve().parent / "static"
+app.mount("/static", StaticFiles(directory=static_dir), name="static")
+
+
+@app.get("/admin", include_in_schema=False)
+def admin_portal():
+    return FileResponse(static_dir / "admin" / "index.html")
 
 
 @app.on_event("startup")

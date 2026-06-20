@@ -432,3 +432,674 @@ Role permission sync:
 ./scripts/sync_demo_role_permissions.sh
 ```
 
+
+## Progress update - auth and hierarchy hardening
+
+Completed the first high-priority security slice from the roadmap.
+
+### Added local control-plane authentication
+
+- Added API-key authentication dependency:
+  - `src/control_plane/app/security/auth.py`
+- All endpoints except `GET /api/v1/health` now require:
+  - `X-Control-Plane-API-Key`
+  - `X-Actor-User-Id`
+- Local default key is:
+  - `dev-control-plane-key`
+- Added configurable setting:
+  - `CONTROL_PLANE_API_KEY`
+- Updated `.env.example` with `CONTROL_PLANE_API_KEY=change-me-local-dev-key`.
+
+### Added hierarchy authorization enforcement
+
+Extended `src/control_plane/app/security/hierarchy.py` with authorization helpers.
+
+Rules now enforced:
+
+- Root tenant creation requires a Super Admin actor.
+- Child tenant creation requires Admin-or-higher scope over the parent tenant.
+- Instance registration, activation, local preparation, Superset user sync, and role-permission sync require Admin-or-higher tenant scope.
+- Role assignment requires the actor to have a strictly higher role than the assigned role in that tenant scope, unless the actor is Super Admin.
+- Missing parent tenant ids now return a clean `404 Parent tenant not found`.
+
+### Updated scripts and docs
+
+Updated helper scripts to pass the new auth headers:
+
+- `scripts/integration_smoke.sh`
+- `scripts/sync_demo_user.sh`
+- `scripts/sync_demo_role_permissions.sh`
+
+Updated API docs:
+
+- `docs/API.md`
+
+### Tests added
+
+Added:
+
+- `tests/control_plane/test_auth_hierarchy.py`
+
+Coverage includes:
+
+- mutating routes reject missing auth headers
+- Super Admin can create root tenants
+- Manager cannot assign Manager, but can assign User
+
+### Verification
+
+Commands run successfully:
+
+```bash
+.venv/bin/python -m pytest -q
+./scripts/integration_smoke.sh
+```
+
+Results:
+
+- `4 passed`
+- Control-plane health returned `200`
+- Protected role endpoint rejected missing auth with `401`
+- Protected role endpoint succeeded with actor `1`
+- Superset instance health succeeded
+- Instance activation succeeded
+- Superset login probe succeeded
+- Superset admin probe succeeded
+
+### Current runtime state
+
+Control plane restarted and running on:
+
+```text
+http://127.0.0.1:8080
+```
+
+Superset remains running on:
+
+```text
+http://localhost:8088
+```
+
+### Remaining next steps
+
+Continue with the roadmap items not completed yet:
+
+1. Replace local API-key auth with OIDC/Keycloak/Auth provider integration.
+2. Add encrypted secret storage or service-account token model for Superset credentials.
+3. Add Docker-aware Superset provisioning commands using `docker compose exec`.
+4. Harden role permission sync away from direct metadata DB writes.
+5. Add Alembic migrations.
+6. Add API/authorization test coverage for list filtering, instance operations, Superset sync routes, and cross-tenant denials.
+
+## Progress update - pre-frontend backend roadmap completed
+
+Continued through the backend roadmap until the next major step becomes frontend/admin portal creation.
+
+### Secure secret handling MVP
+
+Added encrypted-at-rest local secret storage for Superset admin credentials.
+
+New files/changes:
+
+- `src/control_plane/app/services/secrets.py`
+- `Secret` model in `src/control_plane/app/models/entities.py`
+- `POST /api/v1/secrets/superset-admin`
+- `SupersetUserSyncRequest.superset_admin_secret_id`
+
+Verified:
+
+- Secret creation returns metadata only, not ciphertext or plaintext password.
+- `scripts/sync_demo_user.sh` can now use `SUPERSET_ADMIN_SECRET_ID=1` instead of passing `SUPERSET_ADMIN_PASSWORD`.
+- Stored-secret Superset user sync succeeded against local Superset.
+
+Note: this uses a local keyed stream encryption helper to keep plaintext out of the DB for MVP. Production should replace this with KMS/Vault/Fernet and formal key rotation.
+
+### Instance lifecycle states
+
+Added missing lifecycle state:
+
+- `requested`
+
+Supported statuses now:
+
+- requested
+- provisioning
+- active
+- suspended
+- disabled
+- deleted
+
+Added endpoint:
+
+- `POST /api/v1/instances/{instance_id}/lifecycle`
+
+Verified lifecycle update locally.
+
+### Monitoring and health history
+
+Added persistent health-check table/model:
+
+- `InstanceHealthCheck`
+- `instance_health_checks`
+
+Added endpoints:
+
+- `POST /api/v1/instances/{instance_id}/health-checks`
+- `GET /api/v1/instances/{instance_id}/health-checks`
+
+Added batch runner:
+
+- `scripts/run_instance_health_checks.py`
+- `make health-checks`
+
+Verified:
+
+```bash
+make health-checks
+```
+
+Result:
+
+```text
+instance_id=1 status=ok url=http://localhost:8088
+checked=1
+```
+
+### Docker-aware Superset provisioning
+
+Added Docker-aware bootstrap helper:
+
+- `scripts/superset/docker_bootstrap_tenant_instance.sh`
+
+Added runbook:
+
+- `docs/runbooks/DOCKER_SUPERSET_PROVISIONING.md`
+
+Updated:
+
+- `docs/PROVISIONING.md`
+
+The helper renders tenant config and prints or executes `docker compose exec` Superset commands, avoiding the earlier host CLI mismatch.
+
+### Migration path
+
+Added local migration bridge:
+
+- `scripts/migrate_db.py`
+- `make migrate-db`
+
+Applied locally. New tables now exist:
+
+- `secrets`
+- `instance_health_checks`
+
+Added Alembic scaffolding:
+
+- `alembic.ini`
+- `migrations/env.py`
+- `migrations/script.py.mako`
+- `migrations/versions/20260616_0001_baseline_control_plane.py`
+
+Added dependency entry:
+
+- `alembic==1.14.0`
+
+Note: local dependency install was not rerun because the current venv already supports the app/tests and the local bridge migration is working. Run `make setup` before using Alembic CLI.
+
+### Tests added/updated
+
+Added:
+
+- `tests/control_plane/test_backend_next_steps.py`
+
+Coverage includes:
+
+- Superset admin secret creation does not expose plaintext
+- lifecycle accepts `requested`
+- lifecycle rejects unknown status
+
+Full test result:
+
+```text
+6 passed
+```
+
+### Verification completed
+
+Commands run successfully:
+
+```bash
+bash -n scripts/sync_demo_user.sh scripts/superset/docker_bootstrap_tenant_instance.sh
+.venv/bin/python -m pytest -q
+make migrate-db
+make health-checks
+./scripts/integration_smoke.sh
+SUPERSET_ADMIN_SECRET_ID=1 ./scripts/sync_demo_user.sh
+```
+
+### Current working runtime
+
+Control plane:
+
+```text
+http://127.0.0.1:8080
+```
+
+Superset:
+
+```text
+http://localhost:8088
+```
+
+Stored Superset admin secret created locally:
+
+```text
+secret_id=1
+```
+
+### Next step reached
+
+The next roadmap item is now:
+
+```text
+Add UI/admin portal.
+```
+
+Recommended frontend/admin portal scope:
+
+1. Admin login/header that sends `X-Control-Plane-API-Key` and `X-Actor-User-Id` during local development.
+2. Tenants page.
+3. Superset instances page with lifecycle and health history.
+4. Secrets page for storing/rotating Superset admin credentials without displaying plaintext.
+5. User/role assignment page with hierarchy-aware error display.
+6. Superset sync actions page for user sync and role permission sync.
+
+## Progress update - frontend/admin portal created
+
+Proceeding from the previous stopping point, created the first local admin portal MVP.
+
+### Portal entry point
+
+The control plane now serves a static admin portal at:
+
+```text
+http://localhost:8080/admin
+```
+
+Static files live under:
+
+```text
+src/control_plane/app/static/admin/
+```
+
+Files added:
+
+- `src/control_plane/app/static/admin/index.html`
+- `src/control_plane/app/static/admin/styles.css`
+- `src/control_plane/app/static/admin/app.js`
+
+FastAPI changes:
+
+- Mounted `/static` assets.
+- Added `/admin` route returning the portal shell.
+
+### Portal capabilities
+
+Implemented sections:
+
+1. Overview
+   - tenant/user/instance/secret counts
+   - instance summary
+   - recent health summary
+
+2. Tenants
+   - list tenants
+   - create tenants
+
+3. Users & Roles
+   - list users
+   - create users
+   - list role assignments
+   - assign roles with backend hierarchy enforcement
+
+4. Instances
+   - list Superset instances
+   - register instances
+   - update lifecycle state
+   - record instance health checks
+   - view health history
+
+5. Secrets
+   - store Superset admin credentials as encrypted write-only secrets
+   - list secret metadata only
+
+6. Superset Sync
+   - sync a control-plane user into Superset
+   - support stored admin secret or direct local password
+   - sync role permissions from a base Superset role to tenant role
+   - display JSON action results
+
+### API support added for portal
+
+Added metadata-only endpoint:
+
+```text
+GET /api/v1/secrets
+```
+
+This returns `SecretRead` records without plaintext or ciphertext.
+
+### Docs added/updated
+
+Added:
+
+- `docs/ADMIN_PORTAL.md`
+
+Updated:
+
+- `docs/DEVELOPMENT.md`
+- `docs/API.md`
+
+### Verification
+
+Portal and assets verified over HTTP:
+
+```text
+GET /admin -> 200
+GET /static/admin/app.js -> 200
+GET /static/admin/styles.css -> 200
+```
+
+Portal data endpoints verified with local auth headers:
+
+```text
+/api/v1/tenants -> 200
+/api/v1/users -> 200
+/api/v1/roles -> 200
+/api/v1/role-assignments -> 200
+/api/v1/instances -> 200
+/api/v1/secrets -> 200
+```
+
+Full tests:
+
+```text
+7 passed
+```
+
+Superset smoke test still passes:
+
+```bash
+./scripts/integration_smoke.sh
+```
+
+### Current runtime
+
+Control plane and admin portal:
+
+```text
+http://127.0.0.1:8080
+http://127.0.0.1:8080/admin
+```
+
+Superset:
+
+```text
+http://localhost:8088
+```
+
+Local portal auth defaults:
+
+```text
+API key: dev-control-plane-key
+Actor user id: 1
+```
+
+### Recommended next frontend refinements
+
+1. Replace local header auth with OIDC login/session handling.
+2. Add role-aware filtering instead of showing all records to broad actors.
+3. Add confirmation dialogs for lifecycle changes and permission sync.
+4. Add inline validation and friendlier backend error rendering.
+5. Add audit event viewer.
+6. Add tenant topology/tree visualization.
+7. Add Docker provisioning execution/status screen.
+
+## Progress update - Superset core integration
+
+Integrated the scaffold with the local Superset Docker core through Superset's supported config/security extension points.
+
+### Control-plane side
+
+Added service endpoint for Superset to fetch tenant security context:
+
+```text
+GET /api/v1/superset/security-context/{tenant_slug}
+```
+
+Auth:
+
+```text
+X-Control-Plane-API-Key: dev-control-plane-key
+```
+
+The endpoint returns:
+
+- tenant id/name/slug/status
+- platform-role to tenant-Superset-role mappings
+- base Superset role mappings
+- expected claim keys for future OIDC mapping
+- feature flags to merge into Superset config
+
+Added service API-key dependency:
+
+- `require_service_api_key`
+
+Added test:
+
+- `tests/control_plane/test_superset_core_context.py`
+
+Verification:
+
+```text
+8 passed
+GET /api/v1/superset/security-context/tenant-a -> 200
+role mappings: Admin, Manager, Super Admin, User
+```
+
+### Superset core side
+
+Added Superset Docker pythonpath module:
+
+```text
+/home/desktop/superset/docker/pythonpath_dev/control_plane_security.py
+```
+
+It provides:
+
+- `ControlPlaneSecurityManager`
+- `load_control_plane_security_context()`
+- `role_mapping_from_context()`
+
+Updated Superset Docker config:
+
+```text
+/home/desktop/superset/docker/pythonpath_dev/superset_config.py
+```
+
+The config now enables the custom SecurityManager only when:
+
+```text
+ENABLE_CONTROL_PLANE_SECURITY_MANAGER=true
+```
+
+Updated Superset Docker env:
+
+```text
+/home/desktop/superset/docker/.env
+```
+
+Current values:
+
+```text
+ENABLE_CONTROL_PLANE_SECURITY_MANAGER=true
+CONTROL_PLANE_URL=http://host.docker.internal:8080
+CONTROL_PLANE_API_KEY=dev-control-plane-key
+CONTROL_PLANE_TENANT_SLUG=tenant-a
+CONTROL_PLANE_SYNC_ROLES_ON_LOGIN=false
+CONTROL_PLANE_CONTEXT_CACHE_SECONDS=60
+```
+
+Important runtime note:
+
+The control plane must bind to `0.0.0.0:8080`, not only `127.0.0.1`, so the Superset container can call it through `host.docker.internal`. The scaffold `make run` command already does this.
+
+### Superset runtime actions
+
+Recreated only the Superset web container so changed env vars were applied:
+
+```bash
+cd /home/desktop/superset
+docker compose up -d --force-recreate --no-deps superset
+```
+
+Verified container env:
+
+```text
+ENABLE_CONTROL_PLANE_SECURITY_MANAGER=true
+CONTROL_PLANE_URL=http://host.docker.internal:8080
+CONTROL_PLANE_TENANT_SLUG=tenant-a
+```
+
+Verified inside the Superset container/app config:
+
+```text
+CUSTOM_SECURITY_MANAGER = ControlPlaneSecurityManager
+AUTH_ROLES_MAPPING includes Manager and tenant role mappings
+DASHBOARD_RBAC = True
+EMBEDDED_SUPERSET = True
+```
+
+Verified Superset is healthy and existing bridge still works:
+
+```bash
+./scripts/integration_smoke.sh
+```
+
+Result:
+
+- Superset health OK
+- Superset login probe OK
+- admin probe OK
+
+### Current integration behavior
+
+- Superset loads tenant-aware role mappings from the control plane at startup/import time.
+- DB login remains usable.
+- OIDC/OAuth role claim extraction hooks are present in `ControlPlaneSecurityManager`.
+- Automatic role mutation on login remains disabled until tenant roles and IdP claims are fully validated:
+
+```text
+CONTROL_PLANE_SYNC_ROLES_ON_LOGIN=false
+```
+
+### Next core integration work
+
+1. Add real OIDC provider configuration and test login claims.
+2. Turn on `CONTROL_PLANE_SYNC_ROLES_ON_LOGIN=true` only after claims and tenant roles are verified.
+3. Add dashboard/database import/export bridge methods.
+4. Add reverse-proxy tenant routing.
+5. Move local API-key based service auth to a dedicated service token or mTLS.
+
+## Progress update - portal can open Superset and create charts
+
+Completed the final local workflow goal for the scaffold portal.
+
+### Superset asset automation
+
+Extended the Superset REST client to support:
+
+- retaining CSRF session cookies for POST APIs
+- listing databases
+- listing datasets
+- listing charts
+- creating databases
+- creating datasets
+- creating charts
+
+Added scaffold endpoints:
+
+```text
+POST /api/v1/superset/assets
+POST /api/v1/superset/databases
+POST /api/v1/superset/datasets
+POST /api/v1/superset/charts
+```
+
+These endpoints use either:
+
+- `superset_admin_secret_id`, or
+- direct local admin password fields
+
+### Portal updates
+
+Updated `http://localhost:8080/admin` with:
+
+- open Superset links from the Instances table
+- local instance preparation form
+- Charts & Assets section
+- asset refresh using stored Superset admin secret
+- database registration form
+- dataset creation form
+- chart creation form
+- automatic open of created chart in Superset Explore
+
+### Verified end-to-end workflow
+
+Live local verification succeeded:
+
+1. Scaffold listed Superset assets for instance `1` using secret `1`.
+2. Scaffold created a real Superset chart through `POST /api/v1/superset/charts`.
+3. Created chart id:
+
+```text
+142
+```
+
+4. The created chart opened successfully in Superset:
+
+```text
+http://localhost:8088/explore/?slice_id=142
+```
+
+HTTP result:
+
+```text
+200
+```
+
+### Final verification
+
+Commands passed:
+
+```bash
+./scripts/integration_smoke.sh
+.venv/bin/python -m pytest -q
+```
+
+Result:
+
+```text
+8 passed
+```
+
+### Current goal state
+
+The scaffold portal can now:
+
+- create/register local Superset instance records
+- open the active Superset instance from the portal
+- store Superset admin credentials as a secret
+- list Superset databases/datasets/charts
+- create Superset charts through the scaffold
+- open created charts in Superset Explore

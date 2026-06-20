@@ -1,4 +1,4 @@
-.PHONY: setup run test init-db git-init
+.PHONY: setup run test init-db migrate-db health-checks git-init
 
 setup:
 	python3 -m venv .venv
@@ -12,6 +12,12 @@ test:
 
 init-db:
 	. .venv/bin/activate && PYTHONPATH=. python scripts/init_db.py
+
+migrate-db:
+	. .venv/bin/activate && PYTHONPATH=. python scripts/migrate_db.py
+
+health-checks:
+	. .venv/bin/activate && PYTHONPATH=. python scripts/run_instance_health_checks.py
 
 seed-demo:
 	. .venv/bin/activate && PYTHONPATH=. python scripts/seed_demo.py

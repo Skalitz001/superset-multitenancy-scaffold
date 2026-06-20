@@ -14,6 +14,13 @@ Implemented now:
 - Local tenant metadata DB bootstrap helper
 - Control-plane endpoint to prepare local tenant config and register the instance
 - Minimal Superset REST client with health/login foundations
+- Service endpoint for Superset to fetch tenant security context:
+  - `GET /api/v1/superset/security-context/{tenant_slug}`
+- Superset Docker config integration through:
+  - `/home/desktop/superset/docker/pythonpath_dev/control_plane_security.py`
+  - `/home/desktop/superset/docker/pythonpath_dev/superset_config.py`
+- Opt-in custom Superset SecurityManager:
+  - `ControlPlaneSecurityManager`
 
 ## Local Superset discovery
 
@@ -73,20 +80,45 @@ curl -X POST http://localhost:8080/api/v1/superset/health \
   -d '{"base_url":"http://localhost:8088"}'
 ```
 
+## Superset Core Bridge
+
+The local Superset Docker service now has an enabled control-plane bridge in `docker/.env`:
+
+```text
+ENABLE_CONTROL_PLANE_SECURITY_MANAGER=true
+CONTROL_PLANE_URL=http://host.docker.internal:8080
+CONTROL_PLANE_API_KEY=dev-control-plane-key
+CONTROL_PLANE_TENANT_SLUG=tenant-a
+CONTROL_PLANE_SYNC_ROLES_ON_LOGIN=false
+CONTROL_PLANE_CONTEXT_CACHE_SECONDS=60
+```
+
+The control plane must listen on `0.0.0.0:8080` so the Superset container can reach it through `host.docker.internal`. The scaffold `make run` command already uses `--host 0.0.0.0`.
+
+The Superset integration is intentionally guarded:
+
+- `CUSTOM_SECURITY_MANAGER = ControlPlaneSecurityManager` only when `ENABLE_CONTROL_PLANE_SECURITY_MANAGER=true`.
+- Role claim synchronization is disabled unless `CONTROL_PLANE_SYNC_ROLES_ON_LOGIN=true`.
+- Existing DB login behavior remains usable.
+
+Verified inside the running Superset container:
+
+```text
+CUSTOM_SECURITY_MANAGER = ControlPlaneSecurityManager
+AUTH_ROLES_MAPPING includes TenantAAdmin, TenantAManager, TenantAUser, TenantASuperAdmin
+DASHBOARD_RBAC = True
+EMBEDDED_SUPERSET = True
+```
+
 ## Next integration tasks
 
-1. Detect how `/home/desktop/superset` is installed/running locally.
-2. Convert manual bootstrap commands into an executable provisioner.
-3. Add Superset REST client methods for:
-   - login
-   - CSRF token retrieval
-   - user creation
-   - role lookup/creation
+1. Convert manual/bootstrap Docker commands into a full executable provisioner.
+2. Add Superset REST client methods for:
    - database registration
    - dashboard import/export
-4. Add tenant-aware custom SecurityManager template.
-5. Add OIDC/Keycloak/Auth integration.
-6. Add reverse proxy routing for tenant subdomains.
+3. Add real OIDC/Keycloak/Auth integration and claims from the IdP.
+4. Enable and validate `CONTROL_PLANE_SYNC_ROLES_ON_LOGIN=true` after tenant roles are guaranteed to exist.
+5. Add reverse proxy routing for tenant subdomains.
 
 ## Integration principle
 

@@ -1,0 +1,319 @@
+import json
+import logging
+import os
+import secrets
+import shlex
+import subprocess
+from pathlib import Path
+from jinja2 import Environment, FileSystemLoader
+
+from src.control_plane.app.core.config import get_settings
+
+log = logging.getLogger("control_plane.provisioning")
+
+# Define the root of the project relative to this file
+PROJECT_ROOT = Path(__file__).resolve().parents[4]
+DEFAULT_TEMPLATE_DIR = PROJECT_ROOT / "infra" / "docker"
+
+class DockerProvisioner:
+    """Manages isolated per-tenant Apache Superset instance container provisioning."""
+
+    def __init__(self, template_dir: Path | str | None = None):
+        if template_dir is None:
+            self.template_dir = DEFAULT_TEMPLATE_DIR
+        else:
+            self.template_dir = Path(template_dir)
+
+        self.settings = get_settings()
+        self.jinja_env = Environment(loader=FileSystemLoader(str(self.template_dir)))
+
+    def _get_safe_db_name(self, tenant_slug: str) -> str:
+        """Sanitizes the database name to prevent SQL injection.
+        
+        Replaces hyphens with underscores, only allows alphanumeric and underscore.
+        """
+        sanitized = tenant_slug.replace("-", "_")
+        sanitized = "".join(c for c in sanitized if c.isalnum() or c == "_").lower()
+        if not any(c.isalnum() for c in sanitized):
+            raise ValueError(f"Unsafe database name generated from slug '{tenant_slug}'")
+        db_name = f"superset_{sanitized}"
+        if not db_name or not all(c.isalnum() or c == '_' for c in db_name):
+            raise ValueError(f"Unsafe database name generated from slug '{tenant_slug}': '{db_name}'")
+        return db_name
+
+    def create_database_if_not_exists(self, db_name: str) -> None:
+        """Creates database in the shared PostgreSQL container using psql.
+        
+        Exposed on host port 15432 (user: postgres, password: postgres, overrideable via environment).
+        Checks if database exists using a query like:
+        SELECT 1 FROM pg_database WHERE datname = '...'
+        """
+        pg_host = os.environ.get("PGHOST") or os.environ.get("DB_HOST") or "localhost"
+        pg_port = os.environ.get("PGPORT") or os.environ.get("DB_PORT") or "15432"
+        pg_user = os.environ.get("PGUSER") or os.environ.get("DB_USER") or self.settings.tenant_database_user
+        pg_password = os.environ.get("PGPASSWORD") or os.environ.get("DB_PASSWORD") or self.settings.tenant_database_password
+        pg_database = os.environ.get("PGDATABASE") or os.environ.get("DB_NAME") or pg_user
+
+        env = os.environ.copy()
+        env["PGPASSWORD"] = pg_password
+
+        # Query database existence
+        check_query = f"SELECT 1 FROM pg_database WHERE datname = '{db_name}';"
+        check_cmd = [
+            "psql",
+            "-h", pg_host,
+            "-p", pg_port,
+            "-U", pg_user,
+            "-d", pg_database,
+            "-tAc", check_query
+        ]
+        
+        log.info(f"Checking database existence for '{db_name}' via psql connection to {pg_host}:{pg_port}")
+        try:
+            res = subprocess.run(check_cmd, env=env, capture_output=True, text=True, check=True)
+            exists = res.stdout.strip() == "1"
+        except subprocess.CalledProcessError as exc:
+            log.error(f"Error checking if database exists: {exc.stderr.strip() if exc.stderr else str(exc)}")
+            raise RuntimeError(f"Failed to check database existence: {exc.stderr.strip() if exc.stderr else str(exc)}")
+
+        if exists:
+            log.info(f"Database '{db_name}' already exists. Skipping creation.")
+            return
+
+        # Create database
+        create_query = f"CREATE DATABASE {db_name};"
+        create_cmd = [
+            "psql",
+            "-h", pg_host,
+            "-p", pg_port,
+            "-U", pg_user,
+            "-d", pg_database,
+            "-c", create_query
+        ]
+        log.info(f"Creating database '{db_name}' via psql connection to {pg_host}:{pg_port}")
+        try:
+            subprocess.run(create_cmd, env=env, capture_output=True, text=True, check=True)
+            log.info(f"Database '{db_name}' created successfully.")
+        except subprocess.CalledProcessError as exc:
+            log.error(f"Error creating database: {exc.stderr.strip() if exc.stderr else str(exc)}")
+            raise RuntimeError(f"Failed to create database: {exc.stderr.strip() if exc.stderr else str(exc)}")
+
+    def provision(
+        self,
+        tenant_slug: str,
+        port: int,
+        redis_db: int = 0,
+        secret_key: str | None = None,
+        admin_password: str | None = None,
+        instance_slug: str | None = None,
+    ) -> dict:
+        """Provision tenant database, render configuration files, and start docker compose stack."""
+        resource_slug = instance_slug or tenant_slug
+        log.info(f"Provisioning tenant '{tenant_slug}' as resource '{resource_slug}' on port {port}, redis db {redis_db}")
+        
+        # 1. Create database in shared postgres
+        db_name = self._get_safe_db_name(resource_slug)
+        self.create_database_if_not_exists(db_name)
+
+        # 2. Render templates and save configuration files
+        tenant_dir = self.template_dir / "tenants" / resource_slug
+        tenant_dir.mkdir(parents=True, exist_ok=True)
+
+        final_secret_key = secret_key or secrets.token_hex(32)
+        final_admin_password = admin_password or secrets.token_urlsafe(12)
+        guest_token_secret = secrets.token_hex(32)
+
+        template_vars = {
+            "tenant_slug": tenant_slug,
+            "instance_slug": resource_slug,
+            "tenant_slug_under": tenant_slug.replace("-", "_"),
+            "instance_slug_under": resource_slug.replace("-", "_"),
+            "port": port,
+            "redis_db": redis_db,
+            "redis_host": self.settings.tenant_redis_host,
+            "redis_port": self.settings.tenant_redis_port,
+            "database_host": self.settings.tenant_database_host,
+            "database_port": self.settings.tenant_database_port,
+            "database_user": self.settings.tenant_database_user,
+            "database_password": self.settings.tenant_database_password,
+            "image": self.settings.tenant_superset_image,
+            "superset_dev_root": self.settings.tenant_superset_dev_root,
+            "control_plane_api_key": self.settings.control_plane_api_key,
+            "superset_secret_key": final_secret_key,
+            "secret_key": final_secret_key,
+            "guest_token_secret": guest_token_secret,
+            "superset_guest_token_jwt_secret": guest_token_secret,
+            "admin_password": final_admin_password,
+            "admin_password_shell": shlex.quote(final_admin_password),
+            "metadata_db": db_name,
+            "metadata_db_name": db_name,
+        }
+
+        # Render docker-compose.tenant.yml.j2 -> docker-compose.yml
+        compose_template = self.jinja_env.get_template("docker-compose.tenant.yml.j2")
+        compose_content = compose_template.render(template_vars)
+        compose_path = tenant_dir / "docker-compose.yml"
+        compose_path.write_text(compose_content)
+
+        # Render tenant_superset_config.py.j2 -> superset_config.py
+        config_template = self.jinja_env.get_template("tenant_superset_config.py.j2")
+        config_content = config_template.render(template_vars)
+        config_path = tenant_dir / "superset_config.py"
+        config_path.write_text(config_content)
+
+        # 3. Spin up docker compose stack
+        cmd = [
+            "docker", "compose",
+            "-p", f"superset-{resource_slug}",
+            "-f", str(compose_path),
+            "up", "-d"
+        ]
+        log.info(f"Running docker compose command: {' '.join(cmd)}")
+        try:
+            subprocess.run(cmd, capture_output=True, text=True, check=True, cwd=str(tenant_dir))
+        except subprocess.CalledProcessError as exc:
+            log.error(f"Docker Compose up failed: {exc.stderr.strip() if exc.stderr else str(exc)}")
+            raise RuntimeError(f"Docker Compose up failed: {exc.stderr.strip() if exc.stderr else str(exc)}")
+
+        return {
+            "compose_file": str(compose_path),
+            "config_file": str(config_path),
+            "instance_slug": resource_slug,
+            "metadata_db": db_name,
+            "superset_secret_key": final_secret_key,
+            "admin_password": final_admin_password,
+            "url": f"http://localhost:{port}"
+        }
+
+    def deprovision(self, tenant_slug: str) -> None:
+        """Stop and tear down the docker compose stack for the tenant, and clean up rendered files."""
+        tenant_dir = self.template_dir / "tenants" / tenant_slug
+        compose_file = tenant_dir / "docker-compose.yml"
+
+        if compose_file.exists():
+            cmd = [
+                "docker", "compose",
+                "-p", f"superset-{tenant_slug}",
+                "-f", str(compose_file),
+                "down", "-v"
+            ]
+            log.info(f"Deprovisioning tenant '{tenant_slug}': {' '.join(cmd)}")
+            try:
+                subprocess.run(cmd, capture_output=True, text=True, check=True, cwd=str(tenant_dir))
+            except subprocess.CalledProcessError as exc:
+                log.error(f"Docker Compose down failed for tenant '{tenant_slug}': {exc.stderr.strip() if exc.stderr else str(exc)}")
+                raise RuntimeError(f"Docker Compose down failed: {exc.stderr.strip() if exc.stderr else str(exc)}")
+        else:
+            log.warning(f"Compose file '{compose_file}' not found for tenant '{tenant_slug}' during deprovisioning.")
+
+        # Clean up files and directory
+        if tenant_dir.exists():
+            log.info(f"Cleaning up tenant configuration directory: {tenant_dir}")
+            try:
+                import shutil
+                shutil.rmtree(tenant_dir)
+            except Exception as e:
+                log.error(f"Failed to delete directory {tenant_dir}: {e}")
+
+    def get_containers_status(self, tenant_slug: str) -> dict:
+        """Query the running and health status of the tenant compose containers.
+        
+        Uses: docker compose -p superset-{tenant_slug} -f {compose_file} ps --format json
+        Parses JSON output supporting single-item, multiline, or JSON array formats.
+        Returns status dictionary with overall status and map of container services to state/health.
+        """
+        tenant_dir = self.template_dir / "tenants" / tenant_slug
+        compose_file = tenant_dir / "docker-compose.yml"
+
+        if not compose_file.exists():
+            return {"status": "stopped", "containers": {}}
+
+        cmd = [
+            "docker", "compose",
+            "-p", f"superset-{tenant_slug}",
+            "-f", str(compose_file),
+            "ps", "--format", "json"
+        ]
+
+        log.info(f"Querying container status for tenant '{tenant_slug}'")
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, check=True, cwd=str(tenant_dir))
+        except subprocess.CalledProcessError as exc:
+            log.error(f"Failed to query container status: {exc.stderr.strip() if exc.stderr else str(exc)}")
+            return {"status": "error", "error": exc.stderr.strip() if exc.stderr else str(exc), "containers": {}}
+
+        stdout_str = res.stdout.strip()
+        if not stdout_str:
+            return {"status": "stopped", "containers": {}}
+
+        # Parse JSON output carefully
+        raw_containers = []
+        try:
+            parsed = json.loads(stdout_str)
+            if isinstance(parsed, list):
+                raw_containers = parsed
+            elif isinstance(parsed, dict):
+                raw_containers = [parsed]
+        except json.JSONDecodeError:
+            # Maybe newline-delimited JSON objects
+            for line in stdout_str.splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    raw_containers.append(json.loads(line))
+                except json.JSONDecodeError as exc:
+                    log.warning(f"Failed to parse line '{line}' as JSON: {exc}")
+
+        # Normalize keys and build detailed map
+        containers_map = {}
+        for c in raw_containers:
+            name = c.get("Name") or c.get("name") or ""
+            service = c.get("Service") or c.get("service") or ""
+            state = c.get("State") or c.get("state") or ""
+            health = c.get("Health") or c.get("health") or ""
+            
+            if service:
+                containers_map[service] = {
+                    "name": name,
+                    "state": state,
+                    "health": health
+                }
+
+        # Determine overall status
+        web_service = f"superset-{tenant_slug}"
+        
+        # Check running containers
+        running_services = []
+        for service, info in containers_map.items():
+            if "running" in info["state"].lower():
+                running_services.append(service)
+
+        if not running_services:
+            overall_status = "stopped"
+        else:
+            web_info = containers_map.get(web_service)
+            if web_info:
+                web_state = web_info["state"].lower()
+                web_health = web_info["health"].lower()
+
+                if "running" in web_state:
+                    if "healthy" in web_health:
+                        overall_status = "active"
+                    elif "unhealthy" in web_health:
+                        overall_status = "suspended"
+                    elif "starting" in web_health:
+                        overall_status = "provisioning"
+                    else:
+                        # Empty health means running without health checks or checking in progress
+                        overall_status = "active"
+                else:
+                    overall_status = "provisioning"
+            else:
+                # Web server is not running but worker/init is running
+                overall_status = "provisioning"
+
+        return {
+            "status": overall_status,
+            "containers": containers_map
+        }

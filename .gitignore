@@ -22,6 +22,13 @@ logs/*.log.*
 .idea/
 .DS_Store
 
+# Agent scratch workspace
+.agents/
+
 # Generated tenant Superset configs
 config/superset/*
 !config/superset/.gitkeep
+
+# Generated tenant Docker Compose/Superset configs
+infra/docker/tenants/*
+!infra/docker/tenants/.gitkeep

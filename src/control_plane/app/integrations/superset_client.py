@@ -29,6 +29,7 @@ class SupersetClient:
     def __init__(self, base_url: str, timeout: float = 20.0):
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self._cookies: httpx.Cookies | None = None
 
     def health(self) -> dict[str, Any]:
         url = f"{self.base_url}/health"
@@ -68,6 +69,7 @@ class SupersetClient:
         try:
             response = httpx.get(url, headers=headers, timeout=self.timeout)
             response.raise_for_status()
+            self._cookies = response.cookies
             token = response.json().get("result")
             if not token:
                 raise SupersetClientError("Superset CSRF response did not include result")
@@ -85,6 +87,15 @@ class SupersetClient:
     def list_users(self, access_token: str) -> dict[str, Any]:
         return self.authenticated_get(access_token, "/api/v1/security/users/")
 
+    def list_databases(self, access_token: str) -> dict[str, Any]:
+        return self.authenticated_get(access_token, "/api/v1/database/")
+
+    def list_datasets(self, access_token: str) -> dict[str, Any]:
+        return self.authenticated_get(access_token, "/api/v1/dataset/")
+
+    def list_charts(self, access_token: str) -> dict[str, Any]:
+        return self.authenticated_get(access_token, "/api/v1/chart/")
+
     def find_role_id_by_name(self, access_token: str, role_name: str) -> int | None:
         roles = self.list_roles(access_token).get("result", [])
         for role in roles:
@@ -101,6 +112,82 @@ class SupersetClient:
 
     def create_role(self, access_token: str, csrf_token: str, role_name: str) -> dict[str, Any]:
         return self.authenticated_post(access_token, csrf_token, "/api/v1/security/roles/", {"name": role_name})
+
+    def create_database(
+        self,
+        access_token: str,
+        csrf_token: str,
+        *,
+        database_name: str,
+        sqlalchemy_uri: str,
+        expose_in_sqllab: bool = True,
+    ) -> dict[str, Any]:
+        payload = {
+            "database_name": database_name,
+            "sqlalchemy_uri": sqlalchemy_uri,
+            "configuration_method": "sqlalchemy_form",
+            "expose_in_sqllab": expose_in_sqllab,
+            "allow_ctas": False,
+            "allow_cvas": False,
+            "allow_dml": False,
+            "allow_run_async": False,
+        }
+        return self.authenticated_post(access_token, csrf_token, "/api/v1/database/", payload)
+
+    def create_dataset(
+        self,
+        access_token: str,
+        csrf_token: str,
+        *,
+        database_id: int,
+        table_name: str,
+        schema: str | None = None,
+        sql: str | None = None,
+    ) -> dict[str, Any]:
+        payload = {"database": database_id, "table_name": table_name}
+        if schema:
+            payload["schema"] = schema
+        if sql:
+            payload["sql"] = sql
+        return self.authenticated_post(access_token, csrf_token, "/api/v1/dataset/", payload)
+
+    def create_chart(
+        self,
+        access_token: str,
+        csrf_token: str,
+        *,
+        slice_name: str,
+        datasource_id: int,
+        datasource_type: str = "table",
+        viz_type: str = "table",
+        params: dict[str, Any] | None = None,
+        dashboards: list[int] | None = None,
+    ) -> dict[str, Any]:
+        import json
+
+        default_params = {
+            "datasource": f"{datasource_id}__{datasource_type}",
+            "viz_type": viz_type,
+            "query_mode": "aggregate",
+            "groupby": [],
+            "metrics": ["count"],
+            "row_limit": 1000,
+            "server_page_length": 10,
+            "show_cell_bars": True,
+            "table_timestamp_format": "smart_date",
+        }
+        if params:
+            default_params.update(params)
+        payload = {
+            "slice_name": slice_name,
+            "viz_type": viz_type,
+            "datasource_id": datasource_id,
+            "datasource_type": datasource_type,
+            "params": json.dumps(default_params),
+        }
+        if dashboards:
+            payload["dashboards"] = dashboards
+        return self.authenticated_post(access_token, csrf_token, "/api/v1/chart/", payload)
 
     def create_user(
         self,
@@ -145,7 +232,7 @@ class SupersetClient:
             "Content-Type": "application/json",
         }
         try:
-            response = httpx.post(url, headers=headers, json=payload, timeout=self.timeout)
+            response = httpx.post(url, headers=headers, json=payload, cookies=self._cookies, timeout=self.timeout)
             response.raise_for_status()
             return response.json()
         except httpx.HTTPError as exc:

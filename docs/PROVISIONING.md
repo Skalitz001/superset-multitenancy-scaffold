@@ -2,6 +2,12 @@
 
 The first implementation contains a dry-run provisioner that generates a tenant-specific plan.
 
+Current local/Docker helpers:
+
+- `scripts/superset/bootstrap_tenant_instance.sh` renders local tenant config and prints host-native Superset CLI commands.
+- `scripts/superset/docker_bootstrap_tenant_instance.sh` renders local tenant config and prints or executes Docker Compose commands against the Superset service.
+- See `docs/runbooks/DOCKER_SUPERSET_PROVISIONING.md`.
+
 Future real provisioning will:
 
 1. Create tenant metadata PostgreSQL database/schema.

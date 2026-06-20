@@ -1,0 +1,799 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Superset Multitenancy Control Plane</title>
+  <meta name="description" content="Manage tenants, users, and Superset instances from a single dashboard.">
+  <link rel="stylesheet" href="/static/admin/styles.css?v=20260619-launch">
+</head>
+<body>
+
+  <!-- Mobile header (hidden on desktop) -->
+  <div class="mobile-header" style="display:none;">
+    <button id="mobileMenuToggle">☰</button>
+    <h1>Control Plane</h1>
+  </div>
+  <div class="mobile-overlay" id="mobileOverlay"></div>
+
+  <div class="app-layout">
+
+    <!-- ─── Sidebar ──────────────────────── -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-brand">
+        <div class="logo-text">AARM Superset</div>
+        <h1>Control Plane</h1>
+      </div>
+
+      <nav class="sidebar-nav">
+        <button class="nav-btn active" data-section="launch">
+          <span class="nav-icon">▶</span> Launch Access
+        </button>
+        <button class="nav-btn" data-section="overview">
+          <span class="nav-icon">▦</span> Dashboard
+        </button>
+
+        <div class="nav-divider"></div>
+
+        <button class="nav-btn" data-section="users">
+          <span class="nav-icon">◉</span> People
+        </button>
+        <button class="nav-btn" data-section="tenants">
+          <span class="nav-icon">□</span> Organizations
+        </button>
+
+        <div class="nav-divider"></div>
+
+        <button class="nav-btn" data-section="instances">
+          <span class="nav-icon">⌁</span> Instances
+        </button>
+        <button class="nav-btn" data-section="assets">
+          <span class="nav-icon">◇</span> Data
+        </button>
+        <button class="nav-btn" data-section="secrets">
+          <span class="nav-icon">⚿</span> Admin Credentials
+        </button>
+        <button class="nav-btn" data-section="sync">
+          <span class="nav-icon">↻</span> Advanced Sync
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="auth-compact">
+          <label>API Key <input id="apiKey" type="password" autocomplete="off"></label>
+          <label>Your User ID <input id="actorUserId" type="number" min="1"></label>
+          <button id="saveAuth" class="btn-save-auth" type="button">Save &amp; Reconnect</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ─── Main Content ─────────────────── -->
+    <main class="main-content">
+      <div class="toast-container" id="toastContainer"></div>
+
+      <!-- ═══ Launch Access ═══ -->
+      <section id="launch" class="section active">
+        <div class="launch-hero">
+          <div>
+            <p class="eyebrow">Guided setup</p>
+            <h2>Give someone access to their Superset workspace</h2>
+            <p>Choose the person, organization, and role. The backend launches or finds the tenant instance, syncs Superset access, stores the credential, and returns the launch link.</p>
+          </div>
+          <button class="btn btn-secondary btn-sm" data-action="refreshAll">Refresh Lists</button>
+        </div>
+
+        <div class="launch-layout">
+          <div class="card launch-card">
+            <div class="card-header"><h3>Access Request</h3></div>
+            <div class="card-body">
+              <form id="launchAccessForm">
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="la_user">Person</label>
+                    <select id="la_user" name="user_id" required></select>
+                  </div>
+                  <div class="form-group">
+                    <label for="la_tenant">Organization</label>
+                    <select id="la_tenant" name="tenant_id" required></select>
+                  </div>
+                  <div class="form-group">
+                    <label for="la_role">Access Level</label>
+                    <select id="la_role" name="platform_role_id" required></select>
+                  </div>
+                </div>
+
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="la_username">Username</label>
+                    <input id="la_username" name="superset_username" placeholder="Optional, otherwise email is used">
+                  </div>
+                  <div class="form-group">
+                    <label for="la_password">Password</label>
+                    <input id="la_password" name="superset_password" type="text" placeholder="Optional, otherwise generated">
+                  </div>
+                  <div class="form-group">
+                    <label for="la_length">Generated Password Length</label>
+                    <input id="la_length" name="password_length" type="number" min="10" max="64" value="14">
+                  </div>
+                </div>
+
+
+                <div class="form-actions launch-actions">
+                  <button type="submit" class="btn btn-primary">Create Login &amp; Launch Link</button>
+                </div>
+              </form>
+            </div>
+          </div>
+
+          <aside class="result-panel" id="launchResult" aria-live="polite">
+            <div class="result-empty">
+              <div class="result-icon">↗</div>
+              <h3>Result appears here</h3>
+              <p>The user’s Superset link, username, and password will be shown after the backend finishes syncing.</p>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ═══ Dashboard ═══ -->
+      <section id="overview" class="section">
+        <div class="section-header">
+          <div>
+            <h2>Dashboard</h2>
+            <p>Operational view for counts, active users, instance status, health checks, and stored credential records.</p>
+          </div>
+          <button class="btn btn-secondary btn-sm" data-action="refreshAll">↻ Refresh</button>
+        </div>
+
+        <div class="metrics-grid">
+          <div class="metric-card brand">
+            <div class="metric-value" id="tenantCount">0</div>
+            <div class="metric-label">Organizations</div>
+          </div>
+          <div class="metric-card green">
+            <div class="metric-value"><span id="activeUserCount">0</span>/<span id="userCount">0</span></div>
+            <div class="metric-label">Active / Total People</div>
+          </div>
+          <div class="metric-card amber">
+            <div class="metric-value" id="instanceCount">0</div>
+            <div class="metric-label">Superset Instances</div>
+          </div>
+          <div class="metric-card purple">
+            <div class="metric-value" id="secretCount">0</div>
+            <div class="metric-label">Stored Credentials</div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <h3>Superset Instances</h3>
+            </div>
+            <div class="card-body" id="overviewInstances"></div>
+          </div>
+          <div class="card">
+            <div class="card-header">
+              <h3>Recent Health Checks</h3>
+            </div>
+            <div class="card-body" id="overviewHealth"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ═══ Organizations ═══ -->
+      <section id="tenants" class="section">
+        <div class="section-header">
+          <div>
+            <h2>Organizations</h2>
+            <p>Each organization (tenant) can have its own Superset workspace, people, and data. Nest organizations to create departments or teams.</p>
+          </div>
+          <button class="btn btn-secondary btn-sm" data-action="loadTenants">↻ Refresh</button>
+        </div>
+
+        <button class="btn btn-primary btn-sm mb-20" data-toggle="tenantFormDrawer">+ New Organization</button>
+
+        <div class="form-drawer" id="tenantFormDrawer">
+          <div class="form-card">
+            <div class="form-title">Create a New Organization</div>
+            <div class="form-desc">Give it a friendly name and a short URL-safe identifier (lowercase letters, numbers, dashes only).</div>
+            <form id="tenantForm">
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="tf_name">Organization Name</label>
+                  <input id="tf_name" name="name" placeholder="e.g. Acme Analytics" required>
+                </div>
+                <div class="form-group">
+                  <label for="tf_slug">Short Identifier</label>
+                  <input id="tf_slug" name="slug" placeholder="e.g. acme-analytics" pattern="[a-z0-9-]+" required>
+                </div>
+                <div class="form-group">
+                  <label for="tf_parent">Parent Organization (optional)</label>
+                  <input id="tf_parent" name="parent_tenant_id" type="number" min="1" placeholder="Leave empty for root">
+                </div>
+                <div class="form-group">
+                  <label for="tf_owner">Owner User ID (optional)</label>
+                  <input id="tf_owner" name="owner_user_id" type="number" min="1" placeholder="Leave empty">
+                </div>
+              </div>
+              <div class="form-actions">
+                <button type="button" class="btn btn-secondary btn-sm" data-toggle="tenantFormDrawer">Cancel</button>
+                <button type="submit" class="btn btn-primary btn-sm">Create Organization</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-body" id="tenantTable"></div>
+        </div>
+      </section>
+
+      <!-- ═══ People & Roles ═══ -->
+      <section id="users" class="section">
+        <div class="section-header">
+          <div>
+            <h2>People &amp; Roles</h2>
+            <p>Create user accounts and assign them roles within organizations. Higher roles can manage people below them.</p>
+          </div>
+          <button class="btn btn-secondary btn-sm" data-action="loadUsersRoles">↻ Refresh</button>
+        </div>
+
+        <div class="grid-2 mb-20">
+          <div>
+            <button class="btn btn-primary btn-sm mb-16" data-toggle="userFormDrawer">+ New Person</button>
+            <div class="form-drawer" id="userFormDrawer">
+              <div class="form-card">
+                <div class="form-title">Add a New Person</div>
+                <div class="form-desc">Create an account. You can assign them a role after creation.</div>
+                <form id="userForm">
+                  <div class="form-row">
+                    <div class="form-group">
+                      <label for="uf_email">Email Address</label>
+                      <input id="uf_email" name="email" type="email" placeholder="user@company.com" required>
+                    </div>
+                    <div class="form-group">
+                      <label for="uf_name">Display Name</label>
+                      <input id="uf_name" name="display_name" placeholder="Jane Smith" required>
+                    </div>
+                  </div>
+                  <div class="form-row">
+                    <div class="form-group">
+                      <label for="uf_extid">External Identity (optional)</label>
+                      <input id="uf_extid" name="external_identity_id" placeholder="SSO / Keycloak ID">
+                    </div>
+                  </div>
+                  <div class="form-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" data-toggle="userFormDrawer">Cancel</button>
+                    <button type="submit" class="btn btn-primary btn-sm">Create Person</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <button class="btn btn-primary btn-sm mb-16" data-toggle="roleFormDrawer">+ Assign Role</button>
+            <div class="form-drawer" id="roleFormDrawer">
+              <div class="form-card">
+                <div class="form-title">Assign a Role</div>
+                <div class="form-desc">Pick a person, the organization they'll work in, and what role they should have.</div>
+                <form id="roleAssignmentForm">
+                  <div class="form-row">
+                    <div class="form-group">
+                      <label for="ra_user">Person</label>
+                      <select id="ra_user" name="user_id" required></select>
+                    </div>
+                    <div class="form-group">
+                      <label for="ra_tenant">Organization</label>
+                      <select id="ra_tenant" name="tenant_id" required></select>
+                    </div>
+                    <div class="form-group">
+                      <label for="ra_role">Role</label>
+                      <select id="ra_role" name="role_id" required></select>
+                    </div>
+                  </div>
+                  <div class="form-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" data-toggle="roleFormDrawer">Cancel</button>
+                    <button type="submit" class="btn btn-primary btn-sm">Assign Role</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header"><h3>People</h3></div>
+            <div class="card-body" id="userTable"></div>
+          </div>
+          <div class="card">
+            <div class="card-header"><h3>Role Assignments</h3></div>
+            <div class="card-body" id="assignmentTable"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ═══ Superset Instances ═══ -->
+      <section id="instances" class="section">
+        <div class="section-header">
+          <div>
+            <h2>Superset Instances</h2>
+            <p>Each organization gets its own Superset workspace. Create, monitor, and manage instance lifecycles here.</p>
+          </div>
+          <button class="btn btn-secondary btn-sm" data-action="loadInstances">↻ Refresh</button>
+        </div>
+
+        <div class="grid-2 mb-20">
+          <div>
+            <button class="btn btn-primary btn-sm mb-16" data-toggle="prepareFormDrawer">⚡ Quick Setup (Local)</button>
+            <div class="form-drawer" id="prepareFormDrawer">
+              <div class="form-card">
+                <div class="form-title">Quick Local Setup</div>
+                <div class="form-desc">Generates a config file and registers a new Superset instance for an organization. You'll need to start Superset manually afterward.</div>
+                <form id="prepareLocalForm">
+                  <div class="form-row">
+                    <div class="form-group">
+                      <label for="pl_tenant">Organization</label>
+                      <select id="pl_tenant" name="tenant_id" required></select>
+                    </div>
+                    <div class="form-group">
+                      <label for="pl_port">Port Number</label>
+                      <input id="pl_port" name="port" type="number" value="8088" min="1" required>
+                    </div>
+                    <div class="form-group">
+                      <label for="pl_deploy">Setup Type</label>
+                      <select id="pl_deploy" name="deployment_type">
+                        <option>dedicated</option>
+                        <option>docker</option>
+                        <option>shared</option>
+                        <option>kubernetes</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="form-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" data-toggle="prepareFormDrawer">Cancel</button>
+                    <button type="submit" class="btn btn-primary btn-sm">Set Up Instance</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <button class="btn btn-secondary btn-sm mb-16" data-toggle="instanceFormDrawer">📝 Register Existing</button>
+            <div class="form-drawer" id="instanceFormDrawer">
+              <div class="form-card">
+                <div class="form-title">Register an Existing Instance</div>
+                <div class="form-desc">If a Superset instance is already running somewhere, register it here so the control plane knows about it.</div>
+                <form id="instanceForm">
+                  <div class="form-row">
+                    <div class="form-group">
+                      <label for="if_tenant">Organization</label>
+                      <select id="if_tenant" name="tenant_id" required></select>
+                    </div>
+                    <div class="form-group">
+                      <label for="if_url">Superset URL</label>
+                      <input id="if_url" name="url" placeholder="http://localhost:8088" required>
+                    </div>
+                    <div class="form-group">
+                      <label for="if_dbref">Database Reference</label>
+                      <input id="if_dbref" name="metadata_db_ref" placeholder="e.g. superset_tenant_a">
+                    </div>
+                    <div class="form-group">
+                      <label for="if_deploy">Type</label>
+                      <select id="if_deploy" name="deployment_type">
+                        <option>dedicated</option>
+                        <option>shared</option>
+                        <option>docker</option>
+                        <option>kubernetes</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="form-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" data-toggle="instanceFormDrawer">Cancel</button>
+                    <button type="submit" class="btn btn-primary btn-sm">Register Instance</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Lifecycle controls -->
+        <div class="card mb-20">
+          <div class="card-header">
+            <h3>Instance Controls</h3>
+          </div>
+          <div class="card-body">
+            <form id="lifecycleForm" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;">
+              <div class="form-group" style="min-width:180px;">
+                <label for="lf_instance">Instance</label>
+                <select id="lf_instance" name="instance_id" required></select>
+              </div>
+              <div class="form-group" style="min-width:160px;">
+                <label for="lf_status">Change Status To</label>
+                <select id="lf_status" name="status">
+                  <option>requested</option>
+                  <option>provisioning</option>
+                  <option>active</option>
+                  <option>suspended</option>
+                  <option>disabled</option>
+                  <option>deleted</option>
+                </select>
+              </div>
+              <button type="submit" class="btn btn-primary btn-sm">Update Status</button>
+              <button id="checkHealth" type="button" class="btn btn-secondary btn-sm">🩺 Run Health Check</button>
+            </form>
+          </div>
+        </div>
+
+        <div class="card mb-20">
+          <div class="card-header"><h3>All Instances</h3></div>
+          <div class="card-body" id="instanceTable"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h3>Health Check History</h3></div>
+          <div class="card-body" id="healthTable"></div>
+        </div>
+      </section>
+
+      <!-- ═══ Credentials ═══ -->
+      <section id="secrets" class="section">
+        <div class="section-header">
+          <div>
+            <h2>Credentials</h2>
+            <p>Store encrypted Superset admin passwords so you don't have to enter them every time. Passwords are never shown after being saved.</p>
+          </div>
+          <button class="btn btn-secondary btn-sm" data-action="loadSecrets">↻ Refresh</button>
+        </div>
+
+        <button class="btn btn-primary btn-sm mb-20" data-toggle="secretFormDrawer">+ Store Credentials</button>
+
+        <div class="form-drawer" id="secretFormDrawer">
+          <div class="form-card">
+            <div class="form-title">Store Superset Admin Credentials</div>
+            <div class="form-desc">These are encrypted and stored securely. You'll reference them by ID in sync and asset operations.</div>
+            <form id="secretForm">
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="sf_instance">Superset Instance</label>
+                  <select id="sf_instance" name="instance_id" required></select>
+                </div>
+                <div class="form-group">
+                  <label for="sf_user">Admin Username</label>
+                  <input id="sf_user" name="username" value="admin" placeholder="admin" required>
+                </div>
+                <div class="form-group">
+                  <label for="sf_pass">Admin Password</label>
+                  <input id="sf_pass" name="password" type="password" placeholder="Enter password" required>
+                </div>
+                <div class="form-group">
+                  <label for="sf_prov">Auth Provider</label>
+                  <select id="sf_prov" name="provider"><option>db</option></select>
+                </div>
+              </div>
+              <div class="form-actions">
+                <button type="button" class="btn btn-secondary btn-sm" data-toggle="secretFormDrawer">Cancel</button>
+                <button type="submit" class="btn btn-primary btn-sm">Save Credentials</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <p class="hint mb-16">🔒 Admin passwords are encrypted on save. Issued junior passwords are shown once here and stored encrypted for audit/admin recovery.</p>
+
+        <div class="card mb-20">
+          <div class="card-header"><h3>Generate Login for a Person</h3></div>
+          <div class="card-body">
+            <p class="form-desc">Issue a Superset username/password for a person, bind it to an instance, assign the selected platform role, and generate their login link.</p>
+            <form id="credentialIssueForm">
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="ci_instance">Superset Instance</label>
+                  <select id="ci_instance" name="instance_id" required></select>
+                </div>
+                <div class="form-group">
+                  <label for="ci_user">Person</label>
+                  <select id="ci_user" name="user_id" required></select>
+                </div>
+                <div class="form-group">
+                  <label for="ci_role">Role to Grant</label>
+                  <select id="ci_role" name="platform_role_id" required></select>
+                </div>
+              </div>
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="ci_username">Superset Username</label>
+                  <input id="ci_username" name="superset_username" placeholder="Leave empty to derive from email">
+                </div>
+                <div class="form-group">
+                  <label for="ci_password">Superset Password</label>
+                  <input id="ci_password" name="superset_password" type="text" placeholder="Leave empty to generate">
+                </div>
+                <div class="form-group">
+                  <label for="ci_length">Generated Password Length</label>
+                  <input id="ci_length" name="password_length" type="number" min="10" max="64" value="14">
+                </div>
+              </div>
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="ci_secret">Saved Admin Credentials</label>
+                  <select id="ci_secret" name="superset_admin_secret_id"><option value="">Use password below or latest saved</option></select>
+                </div>
+                <div class="form-group">
+                  <label for="ci_adminpw">Or Admin Password</label>
+                  <input id="ci_adminpw" name="superset_admin_password" type="password" placeholder="Only if no saved admin credential">
+                </div>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary btn-sm">Generate Login</button>
+              </div>
+            </form>
+            <pre id="credentialIssueOutput" class="output-box" style="display:none;"></pre>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-body" id="secretTable"></div>
+        </div>
+      </section>
+
+      <!-- ═══ Data & Charts ═══ -->
+      <section id="assets" class="section">
+        <div class="section-header">
+          <div>
+            <h2>Data &amp; Charts</h2>
+            <p>Connect databases, create datasets, and build charts inside a tenant's Superset — all from here.</p>
+          </div>
+          <button class="btn btn-secondary btn-sm" data-action="loadAssets">↻ Load</button>
+        </div>
+
+        <!-- Asset auth -->
+        <div class="card mb-20">
+          <div class="card-header"><h3>Choose Instance &amp; Authenticate</h3></div>
+          <div class="card-body">
+            <form id="assetAuthForm" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;">
+              <div class="form-group" style="min-width:180px;">
+                <label for="aa_inst">Instance</label>
+                <select id="aa_inst" name="instance_id" required></select>
+              </div>
+              <div class="form-group" style="min-width:220px;">
+                <label for="aa_secret">Saved Credentials</label>
+                <select id="aa_secret" name="superset_admin_secret_id"><option value="">Enter password instead</option></select>
+              </div>
+              <div class="form-group" style="min-width:180px;">
+                <label for="aa_pass">Or Admin Password</label>
+                <input id="aa_pass" name="superset_admin_password" type="password" placeholder="If no saved creds">
+              </div>
+              <button type="submit" class="btn btn-primary btn-sm">Load Assets</button>
+            </form>
+          </div>
+        </div>
+
+        <!-- Create actions -->
+        <div class="grid-3 mb-20">
+          <div>
+            <button class="btn btn-secondary btn-sm mb-16" data-toggle="databaseFormDrawer" style="width:100%">+ Connect Database</button>
+            <div class="form-drawer" id="databaseFormDrawer">
+              <div class="form-card">
+                <div class="form-title">Connect a Database</div>
+                <div class="form-desc">Add a data source to this Superset instance.</div>
+                <form id="databaseForm">
+                  <div class="form-row">
+                    <div class="form-group">
+                      <label for="db_inst">Instance</label>
+                      <select id="db_inst" name="instance_id" required></select>
+                    </div>
+                    <div class="form-group">
+                      <label for="db_secret">Credentials</label>
+                      <select id="db_secret" name="superset_admin_secret_id"><option value="">Use password</option></select>
+                    </div>
+                  </div>
+                  <div class="form-row">
+                    <div class="form-group">
+                      <label for="db_name">Display Name</label>
+                      <input id="db_name" name="database_name" placeholder="My Production DB" required>
+                    </div>
+                    <div class="form-group">
+                      <label for="db_uri">Connection String</label>
+                      <input id="db_uri" name="sqlalchemy_uri" placeholder="postgresql+psycopg2://..." required>
+                    </div>
+                  </div>
+                  <div class="form-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" data-toggle="databaseFormDrawer">Cancel</button>
+                    <button type="submit" class="btn btn-primary btn-sm">Connect</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <button class="btn btn-secondary btn-sm mb-16" data-toggle="datasetFormDrawer" style="width:100%">+ Create Dataset</button>
+            <div class="form-drawer" id="datasetFormDrawer">
+              <div class="form-card">
+                <div class="form-title">Create a Dataset</div>
+                <div class="form-desc">Point to a table in an already-connected database.</div>
+                <form id="datasetForm">
+                  <div class="form-row">
+                    <div class="form-group">
+                      <label for="ds_inst">Instance</label>
+                      <select id="ds_inst" name="instance_id" required></select>
+                    </div>
+                    <div class="form-group">
+                      <label for="ds_secret">Credentials</label>
+                      <select id="ds_secret" name="superset_admin_secret_id"><option value="">Use password</option></select>
+                    </div>
+                  </div>
+                  <div class="form-row">
+                    <div class="form-group">
+                      <label for="ds_dbid">Database ID (from Superset)</label>
+                      <input id="ds_dbid" name="database_id" type="number" min="1" required>
+                    </div>
+                    <div class="form-group">
+                      <label for="ds_schema">Schema (optional)</label>
+                      <input id="ds_schema" name="schema_name" placeholder="public">
+                    </div>
+                    <div class="form-group">
+                      <label for="ds_table">Table Name</label>
+                      <input id="ds_table" name="table_name" placeholder="orders" required>
+                    </div>
+                  </div>
+                  <div class="form-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" data-toggle="datasetFormDrawer">Cancel</button>
+                    <button type="submit" class="btn btn-primary btn-sm">Create Dataset</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <button class="btn btn-secondary btn-sm mb-16" data-toggle="chartFormDrawer" style="width:100%">+ Create Chart</button>
+            <div class="form-drawer" id="chartFormDrawer">
+              <div class="form-card">
+                <div class="form-title">Create a Chart</div>
+                <div class="form-desc">Build a visualization from an existing dataset.</div>
+                <form id="chartForm">
+                  <div class="form-row">
+                    <div class="form-group">
+                      <label for="ch_inst">Instance</label>
+                      <select id="ch_inst" name="instance_id" required></select>
+                    </div>
+                    <div class="form-group">
+                      <label for="ch_secret">Credentials</label>
+                      <select id="ch_secret" name="superset_admin_secret_id"><option value="">Use password</option></select>
+                    </div>
+                  </div>
+                  <div class="form-row">
+                    <div class="form-group">
+                      <label for="ch_name">Chart Name</label>
+                      <input id="ch_name" name="slice_name" placeholder="Revenue by Month" required>
+                    </div>
+                    <div class="form-group">
+                      <label for="ch_dsid">Dataset ID</label>
+                      <input id="ch_dsid" name="datasource_id" type="number" min="1" required>
+                    </div>
+                    <div class="form-group">
+                      <label for="ch_viz">Chart Type</label>
+                      <select id="ch_viz" name="viz_type"><option>table</option><option>bar</option><option>big_number_total</option></select>
+                    </div>
+                  </div>
+                  <div class="form-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" data-toggle="chartFormDrawer">Cancel</button>
+                    <button type="submit" class="btn btn-primary btn-sm">Create Chart</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-2 mb-20">
+          <div class="card">
+            <div class="card-header"><h3>Databases</h3></div>
+            <div class="card-body" id="databaseTable"></div>
+          </div>
+          <div class="card">
+            <div class="card-header"><h3>Datasets</h3></div>
+            <div class="card-body" id="datasetTable"></div>
+          </div>
+        </div>
+
+        <div class="card mb-20">
+          <div class="card-header"><h3>Charts</h3></div>
+          <div class="card-body" id="chartTable"></div>
+        </div>
+
+        <pre id="assetOutput" class="output-box" style="display:none;"></pre>
+      </section>
+
+      <!-- ═══ Sync to Superset ═══ -->
+      <section id="sync" class="section">
+        <div class="section-header">
+          <div>
+            <h2>Sync to Superset</h2>
+            <p>Push people and role permissions from the control plane into a Superset instance. This creates matching Superset accounts and roles.</p>
+          </div>
+          <button class="btn btn-secondary btn-sm" data-action="loadSyncRefs">↻ Refresh</button>
+        </div>
+
+        <div class="grid-2 mb-20">
+          <div class="card">
+            <div class="card-header"><h3>Sync a Person</h3></div>
+            <div class="card-body">
+              <p class="form-desc">Creates or updates a user account inside the Superset instance with the right role.</p>
+              <form id="syncUserForm">
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="su_inst">Superset Instance</label>
+                    <select id="su_inst" name="instance_id" required></select>
+                  </div>
+                  <div class="form-group">
+                    <label for="su_user">Person to Sync</label>
+                    <select id="su_user" name="user_id" required></select>
+                  </div>
+                  <div class="form-group">
+                    <label for="su_role">Platform Role</label>
+                    <select id="su_role" name="platform_role_id" required></select>
+                  </div>
+                </div>
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="su_secret">Saved Admin Credentials</label>
+                    <select id="su_secret" name="superset_admin_secret_id"><option value="">Enter password instead</option></select>
+                  </div>
+                  <div class="form-group">
+                    <label for="su_adminpw">Or Admin Password</label>
+                    <input id="su_adminpw" name="superset_admin_password" type="password" placeholder="If no saved creds">
+                  </div>
+                  <div class="form-group">
+                    <label for="su_newpw">Password for New Superset User</label>
+                    <input id="su_newpw" name="superset_password" type="password" placeholder="Their Superset login password" required>
+                  </div>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn btn-primary btn-sm">Sync Person →</button>
+                </div>
+              </form>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header"><h3>Copy Role Permissions</h3></div>
+            <div class="card-body">
+              <p class="form-desc">Copies all permissions from a built-in Superset role (like Alpha) into a custom tenant role (like TenantAManager).</p>
+              <form id="permissionSyncForm">
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="ps_inst">Superset Instance</label>
+                    <select id="ps_inst" name="instance_id" required></select>
+                  </div>
+                  <div class="form-group">
+                    <label for="ps_src">Copy From Role</label>
+                    <input id="ps_src" name="source_role_name" value="Alpha" required>
+                  </div>
+                  <div class="form-group">
+                    <label for="ps_tgt">Copy Into Role</label>
+                    <input id="ps_tgt" name="target_role_name" value="TenantAManager" required>
+                  </div>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn btn-primary btn-sm">Copy Permissions →</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+
+        <pre id="syncOutput" class="output-box" style="display:none;"></pre>
+      </section>
+
+    </main>
+  </div>
+
+  <script src="/static/admin/app.js?v=20260619-launch"></script>
+</body>
+</html>

@@ -1,0 +1,113 @@
+import base64
+import hashlib
+import hmac
+import os
+from dataclasses import dataclass
+from datetime import datetime
+
+from sqlalchemy.orm import Session
+
+from src.control_plane.app.core.config import get_settings
+from src.control_plane.app.models.entities import Secret, SupersetInstance
+
+
+@dataclass(frozen=True)
+class SupersetAdminSecret:
+    username: str
+    password: str
+    provider: str
+
+
+def _key_stream(key: bytes, nonce: bytes, length: int) -> bytes:
+    blocks: list[bytes] = []
+    counter = 0
+    while sum(len(block) for block in blocks) < length:
+        blocks.append(hmac.new(key, nonce + counter.to_bytes(8, "big"), hashlib.sha256).digest())
+        counter += 1
+    return b"".join(blocks)[:length]
+
+
+def encrypt_secret_value(value: str) -> str:
+    """Encrypt a local development secret using a keyed stream.
+
+    This keeps plaintext out of the control-plane database for the MVP. Production
+    should replace this with KMS/Vault/Fernet and managed key rotation.
+    """
+    key = hashlib.sha256(get_settings().secret_encryption_key.encode("utf-8")).digest()
+    nonce = os.urandom(16)
+    plaintext = value.encode("utf-8")
+    stream = _key_stream(key, nonce, len(plaintext))
+    ciphertext = bytes(a ^ b for a, b in zip(plaintext, stream))
+    tag = hmac.new(key, nonce + ciphertext, hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(nonce + tag + ciphertext).decode("ascii")
+
+
+def decrypt_secret_value(token: str) -> str:
+    key = hashlib.sha256(get_settings().secret_encryption_key.encode("utf-8")).digest()
+    raw = base64.urlsafe_b64decode(token.encode("ascii"))
+    nonce, tag, ciphertext = raw[:16], raw[16:48], raw[48:]
+    expected = hmac.new(key, nonce + ciphertext, hashlib.sha256).digest()
+    if not hmac.compare_digest(tag, expected):
+        raise ValueError("Secret integrity check failed")
+    stream = _key_stream(key, nonce, len(ciphertext))
+    plaintext = bytes(a ^ b for a, b in zip(ciphertext, stream))
+    return plaintext.decode("utf-8")
+
+
+def store_superset_admin_secret(
+    db: Session,
+    *,
+    instance: SupersetInstance,
+    username: str,
+    password: str,
+    provider: str,
+    actor_user_id: int,
+) -> Secret:
+    secret = Secret(
+        tenant_id=instance.tenant_id,
+        target_type="superset_instance",
+        target_id=str(instance.id),
+        name="superset_admin_credentials",
+        ciphertext=encrypt_secret_value(f"{username}\n{provider}\n{password}"),
+        created_by=actor_user_id,
+        rotated_at=datetime.utcnow(),
+    )
+    db.add(secret)
+    db.commit()
+    db.refresh(secret)
+    return secret
+
+
+def load_superset_admin_secret(db: Session, *, secret_id: int, instance: SupersetInstance) -> SupersetAdminSecret:
+    secret = db.get(Secret, secret_id)
+    if not secret:
+        raise ValueError("Secret not found")
+    if secret.target_type != "superset_instance" or secret.target_id != str(instance.id):
+        raise ValueError("Secret is not scoped to this Superset instance")
+    username, provider, password = decrypt_secret_value(secret.ciphertext).split("\n", 2)
+    return SupersetAdminSecret(username=username, provider=provider, password=password)
+
+def store_superset_user_secret(
+    db: Session,
+    *,
+    instance: SupersetInstance,
+    user_id: int,
+    username: str,
+    password: str,
+    provider: str,
+    actor_user_id: int,
+) -> Secret:
+    secret = Secret(
+        tenant_id=instance.tenant_id,
+        target_type="superset_instance_user",
+        target_id=f"{instance.id}:{user_id}:{username}",
+        name="superset_user_credentials",
+        ciphertext=encrypt_secret_value(f"{username}\n{provider}\n{password}\n{instance.url}"),
+        created_by=actor_user_id,
+        rotated_at=datetime.utcnow(),
+    )
+    db.add(secret)
+    db.commit()
+    db.refresh(secret)
+    return secret
+

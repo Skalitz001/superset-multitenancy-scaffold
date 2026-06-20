@@ -9,13 +9,20 @@ cp .env.example .env
 make setup
 ./scripts/create_postgres_db.sh
 make init-db
+make migrate-db
 make run
 ```
 
-API docs will be available at:
+API docs and local admin portal will be available at:
 
 - http://localhost:8080/docs
 - http://localhost:8080/api/v1/health
+- http://localhost:8080/admin
+
+Local portal defaults:
+
+- API key: `dev-control-plane-key`
+- Actor user id: `1`
 
 ## PostgreSQL
 
@@ -44,6 +51,26 @@ Or use:
 ```bash
 ./scripts/create_postgres_db.sh
 ```
+
+## Migrations
+
+Local bridge command:
+
+```bash
+make migrate-db
+```
+
+Alembic scaffolding is present under `migrations/` for production migration history. After installing dependencies with `make setup`, future schema changes should use Alembic revisions instead of `Base.metadata.create_all()`.
+
+## Health Checks
+
+Run one batch of Superset instance health checks:
+
+```bash
+make health-checks
+```
+
+This writes to `instance_health_checks` and can be scheduled with cron/systemd during local development.
 
 ## Logs
 

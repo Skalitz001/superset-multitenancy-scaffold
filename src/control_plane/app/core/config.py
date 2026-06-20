@@ -8,6 +8,16 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/superset_control_plane"
     log_level: str = "INFO"
     log_dir: str = "./logs"
+    control_plane_api_key: str = "dev-control-plane-key"
+    secret_encryption_key: str = "dev-secret-encryption-key-change-me"
+    tenant_superset_image: str = "superset-superset:latest"
+    tenant_superset_dev_root: str = "/home/desktop/superset"
+    tenant_database_host: str = "superset-db-1"
+    tenant_database_port: str = "5432"
+    tenant_database_user: str = "superset"
+    tenant_database_password: str = "superset"
+    tenant_redis_host: str = "superset-redis-1"
+    tenant_redis_port: str = "6379"
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
 

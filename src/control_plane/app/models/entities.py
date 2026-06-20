@@ -8,10 +8,11 @@ from src.control_plane.app.db.session import Base
 
 
 class Status(str, enum.Enum):
-    active = "active"
-    disabled = "disabled"
+    requested = "requested"
     provisioning = "provisioning"
+    active = "active"
     suspended = "suspended"
+    disabled = "disabled"
     deleted = "deleted"
 
 
@@ -74,6 +75,32 @@ class SupersetInstance(Base):
     status: Mapped[Status] = mapped_column(Enum(Status), default=Status.provisioning)
     version: Mapped[str | None] = mapped_column(String(50), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class Secret(Base):
+    __tablename__ = "secrets"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int | None] = mapped_column(ForeignKey("tenants.id"), nullable=True)
+    target_type: Mapped[str] = mapped_column(String(120), index=True)
+    target_id: Mapped[str] = mapped_column(String(120), index=True)
+    name: Mapped[str] = mapped_column(String(120), index=True)
+    ciphertext: Mapped[str] = mapped_column(Text)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    rotated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class InstanceHealthCheck(Base):
+    __tablename__ = "instance_health_checks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    instance_id: Mapped[int] = mapped_column(ForeignKey("superset_instances.id"), index=True)
+    tenant_id: Mapped[int | None] = mapped_column(ForeignKey("tenants.id"), nullable=True)
+    status: Mapped[str] = mapped_column(String(50), index=True)
+    latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    detail_json: Mapped[str] = mapped_column(Text, default="{}")
+    checked_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
 class AuditEvent(Base):

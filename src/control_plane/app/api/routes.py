@@ -1,23 +1,41 @@
+import json
+import re
 import logging
-from fastapi import APIRouter, Depends, HTTPException
+import secrets as secret_gen
+import time
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from src.control_plane.app.db.session import get_db
+from src.control_plane.app.db.session import get_db, SessionLocal
 from src.control_plane.app.integrations.superset_client import SupersetClient, SupersetClientError, SupersetCredentials
-from src.control_plane.app.models.entities import PlatformRole, Status, SupersetInstance, Tenant, User, UserTenantRole
+from src.control_plane.app.models.entities import InstanceHealthCheck, PlatformRole, Secret, Status, SupersetInstance, Tenant, User, UserTenantRole
+from src.control_plane.app.provisioning.docker_provisioner import DockerProvisioner
 from src.control_plane.app.provisioning.local_files import write_tenant_superset_config
 from src.control_plane.app.provisioning.superset import SupersetProvisioner
 from src.control_plane.app.schemas.entities import (
     InstanceCreate,
+    InstanceHealthCheckRead,
+    InstanceLifecycleUpdate,
     InstanceRead,
+    InstanceProvisionRequest,
     LocalProvisionPrepareRequest,
+    SupersetCredentialIssueRequest,
+    SupersetCredentialIssueResponse,
     ProvisioningDryRunRequest,
     RoleAssignmentCreate,
     RoleAssignmentRead,
+    SecretRead,
+    SupersetAdminAuthRequest,
     SupersetAdminProbeRequest,
+    SupersetAdminSecretCreate,
+    SupersetAssetResponse,
+    SupersetChartCreate,
+    SupersetDatabaseCreate,
+    SupersetDatasetCreate,
     SupersetHealthRequest,
     SupersetLoginProbeRequest,
+    SupersetLaunchAccessRequest,
     SupersetRolePermissionSyncRequest,
     SupersetRolePermissionSyncResponse,
     SupersetUserSyncRequest,
@@ -27,12 +45,32 @@ from src.control_plane.app.schemas.entities import (
     UserCreate,
     UserRead,
 )
+from src.control_plane.app.security.auth import Actor, get_current_actor, require_service_api_key
+from src.control_plane.app.security.hierarchy import ADMIN_RANK, can_assign_role, can_manage_tenant, has_global_super_admin
 from src.control_plane.app.services.audit import record_audit_event
+from src.control_plane.app.services.secrets import load_superset_admin_secret, store_superset_admin_secret, store_superset_user_secret
 from src.control_plane.app.services.superset_permission_sync import copy_superset_role_permissions_local
-from src.control_plane.app.services.superset_sync import sync_control_plane_user_to_superset
+from src.control_plane.app.services.superset_sync import BASE_ROLE_BY_PLATFORM_ROLE, sync_control_plane_user_to_superset, tenant_role_name, username_from_email
 
 router = APIRouter()
 log = logging.getLogger("control_plane.api")
+
+
+def _metadata_db_ref_for_slug(resource_slug: str) -> str:
+    return f"superset_{resource_slug.replace('-', '_')}"
+
+
+def _resource_slug_from_metadata_ref(instance: SupersetInstance, tenant: Tenant) -> str:
+    ref = instance.metadata_db_ref or ""
+    if ref.startswith("superset_") and "://" not in ref:
+        return ref.removeprefix("superset_").replace("_", "-")
+    return tenant.slug
+
+
+def _new_instance_resource_slug(db: Session, tenant: Tenant, instance_id: int, had_existing: bool) -> str:
+    if not had_existing:
+        return tenant.slug
+    return f"{tenant.slug}-{instance_id}"
 
 
 @router.get("/health")
@@ -41,59 +79,68 @@ def health():
 
 
 @router.post("/users", response_model=UserRead, status_code=201)
-def create_user(payload: UserCreate, db: Session = Depends(get_db)):
+def create_user(payload: UserCreate, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     if db.query(User).filter(User.email == payload.email).first():
         raise HTTPException(status_code=409, detail="User email already exists")
-    user = User(**payload.model_dump())
+    user = User(**payload.model_dump(), created_by=actor.user_id)
     db.add(user)
     db.commit()
     db.refresh(user)
-    record_audit_event(db, action="user.created", target_type="user", target_id=user.id, payload={"email": user.email})
+    record_audit_event(db, action="user.created", target_type="user", target_id=user.id, actor_user_id=actor.user_id, payload={"email": user.email})
     return user
 
 
 @router.get("/users", response_model=list[UserRead])
-def list_users(db: Session = Depends(get_db)):
+def list_users(db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     return db.query(User).order_by(User.id).all()
 
 
 @router.post("/tenants", response_model=TenantRead, status_code=201)
-def create_tenant(payload: TenantCreate, db: Session = Depends(get_db)):
+def create_tenant(payload: TenantCreate, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     if db.query(Tenant).filter(Tenant.slug == payload.slug).first():
         raise HTTPException(status_code=409, detail="Tenant slug already exists")
-    tenant = Tenant(**payload.model_dump())
+    if payload.parent_tenant_id is None:
+        if not has_global_super_admin(db, actor.user_id):
+            raise HTTPException(status_code=403, detail="Only Super Admin can create root tenants")
+    elif not db.get(Tenant, payload.parent_tenant_id):
+        raise HTTPException(status_code=404, detail="Parent tenant not found")
+    elif not can_manage_tenant(db, actor.user_id, payload.parent_tenant_id, minimum_rank=ADMIN_RANK):
+        raise HTTPException(status_code=403, detail="Actor cannot manage the parent tenant")
+    tenant = Tenant(**payload.model_dump(), created_by=actor.user_id)
     db.add(tenant)
     db.commit()
     db.refresh(tenant)
-    record_audit_event(db, action="tenant.created", target_type="tenant", target_id=tenant.id, tenant_id=tenant.id, payload={"slug": tenant.slug})
+    record_audit_event(db, action="tenant.created", target_type="tenant", target_id=tenant.id, actor_user_id=actor.user_id, tenant_id=tenant.id, payload={"slug": tenant.slug})
     return tenant
 
 
 @router.get("/tenants", response_model=list[TenantRead])
-def list_tenants(db: Session = Depends(get_db)):
+def list_tenants(db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     return db.query(Tenant).order_by(Tenant.id).all()
 
 
 @router.post("/instances", response_model=InstanceRead, status_code=201)
-def register_instance(payload: InstanceCreate, db: Session = Depends(get_db)):
+def register_instance(payload: InstanceCreate, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     tenant = db.get(Tenant, payload.tenant_id)
     if not tenant:
         raise HTTPException(status_code=404, detail="Tenant not found")
+    if not can_manage_tenant(db, actor.user_id, tenant.id, minimum_rank=ADMIN_RANK):
+        raise HTTPException(status_code=403, detail="Actor cannot register instances for this tenant")
     instance = SupersetInstance(**payload.model_dump())
     db.add(instance)
     db.commit()
     db.refresh(instance)
-    record_audit_event(db, action="instance.registered", target_type="superset_instance", target_id=instance.id, tenant_id=instance.tenant_id, payload={"url": instance.url})
+    record_audit_event(db, action="instance.registered", target_type="superset_instance", target_id=instance.id, actor_user_id=actor.user_id, tenant_id=instance.tenant_id, payload={"url": instance.url})
     return instance
 
 
 @router.get("/instances", response_model=list[InstanceRead])
-def list_instances(db: Session = Depends(get_db)):
+def list_instances(db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     return db.query(SupersetInstance).order_by(SupersetInstance.id).all()
 
 
 @router.get("/instances/{instance_id}/health")
-def instance_health(instance_id: int, db: Session = Depends(get_db)):
+def instance_health(instance_id: int, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     instance = db.get(SupersetInstance, instance_id)
     if not instance:
         raise HTTPException(status_code=404, detail="Instance not found")
@@ -105,10 +152,12 @@ def instance_health(instance_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/instances/{instance_id}/activate-if-healthy", response_model=InstanceRead)
-def activate_instance_if_healthy(instance_id: int, db: Session = Depends(get_db)):
+def activate_instance_if_healthy(instance_id: int, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     instance = db.get(SupersetInstance, instance_id)
     if not instance:
         raise HTTPException(status_code=404, detail="Instance not found")
+    if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
+        raise HTTPException(status_code=403, detail="Actor cannot activate this instance")
     client = SupersetClient(instance.url)
     try:
         client.health()
@@ -122,25 +171,107 @@ def activate_instance_if_healthy(instance_id: int, db: Session = Depends(get_db)
         action="instance.activated",
         target_type="superset_instance",
         target_id=instance.id,
+        actor_user_id=actor.user_id,
         tenant_id=instance.tenant_id,
         payload={"url": instance.url},
     )
     return instance
 
 
+@router.post("/instances/{instance_id}/lifecycle", response_model=InstanceRead)
+def update_instance_lifecycle(
+    instance_id: int,
+    payload: InstanceLifecycleUpdate,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    instance = db.get(SupersetInstance, instance_id)
+    if not instance:
+        raise HTTPException(status_code=404, detail="Instance not found")
+    if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
+        raise HTTPException(status_code=403, detail="Actor cannot update this instance")
+    try:
+        next_status = Status(payload.status)
+    except ValueError as exc:
+        allowed = [status.value for status in Status]
+        raise HTTPException(status_code=422, detail={"message": "Invalid lifecycle status", "allowed": allowed}) from exc
+    previous_status = instance.status.value if isinstance(instance.status, Status) else str(instance.status)
+    instance.status = next_status
+    db.commit()
+    db.refresh(instance)
+    record_audit_event(
+        db,
+        action="instance.lifecycle_updated",
+        target_type="superset_instance",
+        target_id=instance.id,
+        actor_user_id=actor.user_id,
+        tenant_id=instance.tenant_id,
+        payload={"previous_status": previous_status, "next_status": next_status.value},
+    )
+    return instance
+
+
+@router.post("/instances/{instance_id}/health-checks", response_model=InstanceHealthCheckRead, status_code=201)
+def record_instance_health_check(instance_id: int, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
+    instance = db.get(SupersetInstance, instance_id)
+    if not instance:
+        raise HTTPException(status_code=404, detail="Instance not found")
+    if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
+        raise HTTPException(status_code=403, detail="Actor cannot check this instance")
+    client = SupersetClient(instance.url)
+    started = time.monotonic()
+    try:
+        detail = client.health()
+        status = "ok"
+    except SupersetClientError as exc:
+        detail = {"error": str(exc)}
+        status = "error"
+    latency_ms = int((time.monotonic() - started) * 1000)
+    check = InstanceHealthCheck(
+        instance_id=instance.id,
+        tenant_id=instance.tenant_id,
+        status=status,
+        latency_ms=latency_ms,
+        detail_json=json.dumps(detail, sort_keys=True),
+    )
+    db.add(check)
+    db.commit()
+    db.refresh(check)
+    return check
+
+
+@router.get("/instances/{instance_id}/health-checks", response_model=list[InstanceHealthCheckRead])
+def list_instance_health_checks(instance_id: int, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
+    instance = db.get(SupersetInstance, instance_id)
+    if not instance:
+        raise HTTPException(status_code=404, detail="Instance not found")
+    if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
+        raise HTTPException(status_code=403, detail="Actor cannot view this instance")
+    return (
+        db.query(InstanceHealthCheck)
+        .filter(InstanceHealthCheck.instance_id == instance.id)
+        .order_by(InstanceHealthCheck.checked_at.desc())
+        .limit(50)
+        .all()
+    )
+
+
 @router.get("/roles")
-def list_roles(db: Session = Depends(get_db)):
+def list_roles(db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     return db.query(PlatformRole).order_by(PlatformRole.level_rank).all()
 
 
 @router.post("/role-assignments", response_model=RoleAssignmentRead, status_code=201)
-def assign_role(payload: RoleAssignmentCreate, db: Session = Depends(get_db)):
+def assign_role(payload: RoleAssignmentCreate, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     if not db.get(User, payload.user_id):
         raise HTTPException(status_code=404, detail="User not found")
     if not db.get(Tenant, payload.tenant_id):
         raise HTTPException(status_code=404, detail="Tenant not found")
-    if not db.get(PlatformRole, payload.role_id):
+    role = db.get(PlatformRole, payload.role_id)
+    if not role:
         raise HTTPException(status_code=404, detail="Role not found")
+    if not can_assign_role(db, actor.user_id, payload.tenant_id, role):
+        raise HTTPException(status_code=403, detail="Actor cannot assign equal or higher roles in this tenant scope")
 
     existing = (
         db.query(UserTenantRole)
@@ -154,7 +285,7 @@ def assign_role(payload: RoleAssignmentCreate, db: Session = Depends(get_db)):
     if existing:
         raise HTTPException(status_code=409, detail="Role assignment already exists")
 
-    assignment = UserTenantRole(**payload.model_dump())
+    assignment = UserTenantRole(**payload.model_dump(exclude={"assigned_by"}), assigned_by=actor.user_id)
     db.add(assignment)
     db.commit()
     db.refresh(assignment)
@@ -163,7 +294,7 @@ def assign_role(payload: RoleAssignmentCreate, db: Session = Depends(get_db)):
         action="role.assigned",
         target_type="user_tenant_role",
         target_id=assignment.id,
-        actor_user_id=payload.assigned_by,
+        actor_user_id=actor.user_id,
         tenant_id=payload.tenant_id,
         payload={"user_id": payload.user_id, "role_id": payload.role_id},
     )
@@ -171,19 +302,53 @@ def assign_role(payload: RoleAssignmentCreate, db: Session = Depends(get_db)):
 
 
 @router.get("/role-assignments", response_model=list[RoleAssignmentRead])
-def list_role_assignments(db: Session = Depends(get_db)):
+def list_role_assignments(db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     return db.query(UserTenantRole).order_by(UserTenantRole.id).all()
 
 
 @router.post("/provisioning/dry-run")
-def provisioning_dry_run(payload: ProvisioningDryRunRequest):
+def provisioning_dry_run(payload: ProvisioningDryRunRequest, actor: Actor = Depends(get_current_actor)):
     provisioner = SupersetProvisioner()
     plan = provisioner.build_plan(tenant_slug=payload.tenant_slug, deployment_type=payload.deployment_type)
     return provisioner.dry_run(plan)
 
 
+@router.get("/superset/security-context/{tenant_slug}")
+def superset_security_context(tenant_slug: str, db: Session = Depends(get_db), _: bool = Depends(require_service_api_key)):
+    tenant = db.query(Tenant).filter(Tenant.slug == tenant_slug).first()
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+    roles = db.query(PlatformRole).order_by(PlatformRole.level_rank.desc()).all()
+    role_mappings = {
+        role.name: {
+            "platform_role_id": role.id,
+            "platform_role_rank": role.level_rank,
+            "tenant_role_name": tenant_role_name(tenant_slug=tenant.slug, platform_role_name=role.name),
+            "base_superset_role": BASE_ROLE_BY_PLATFORM_ROLE.get(role.name, "Gamma"),
+        }
+        for role in roles
+    }
+    return {
+        "tenant": {
+            "id": tenant.id,
+            "slug": tenant.slug,
+            "name": tenant.name,
+            "status": tenant.status.value if isinstance(tenant.status, Status) else str(tenant.status),
+        },
+        "role_mappings": role_mappings,
+        "auth": {
+            "role_claim_keys": ["superset_roles", "roles", "groups"],
+            "tenant_claim_keys": ["tenant", "tenant_slug", "organization"],
+        },
+        "feature_flags": {
+            "DASHBOARD_RBAC": True,
+            "EMBEDDED_SUPERSET": True,
+        },
+    }
+
+
 @router.post("/superset/health")
-def superset_health(payload: SupersetHealthRequest):
+def superset_health(payload: SupersetHealthRequest, actor: Actor = Depends(get_current_actor)):
     client = SupersetClient(payload.base_url)
     try:
         return {"base_url": payload.base_url, "health": client.health()}
@@ -192,7 +357,7 @@ def superset_health(payload: SupersetHealthRequest):
 
 
 @router.post("/superset/login-probe")
-def superset_login_probe(payload: SupersetLoginProbeRequest):
+def superset_login_probe(payload: SupersetLoginProbeRequest, actor: Actor = Depends(get_current_actor)):
     client = SupersetClient(payload.base_url)
     credentials = SupersetCredentials(
         base_url=payload.base_url,
@@ -210,7 +375,7 @@ def superset_login_probe(payload: SupersetLoginProbeRequest):
 
 
 @router.post("/superset/admin-probe")
-def superset_admin_probe(payload: SupersetAdminProbeRequest):
+def superset_admin_probe(payload: SupersetAdminProbeRequest, actor: Actor = Depends(get_current_actor)):
     client = SupersetClient(payload.base_url)
     credentials = SupersetCredentials(
         base_url=payload.base_url,
@@ -235,11 +400,143 @@ def superset_admin_probe(payload: SupersetAdminProbeRequest):
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/superset/sync-user", response_model=SupersetUserSyncResponse)
-def sync_user_to_superset(payload: SupersetUserSyncRequest, db: Session = Depends(get_db)):
+@router.get("/secrets", response_model=list[SecretRead])
+def list_secrets(db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
+    if has_global_super_admin(db, actor.user_id):
+        return db.query(Secret).order_by(Secret.id.desc()).all()
+    visible_tenant_ids = [tenant.id for tenant in db.query(Tenant).all() if can_manage_tenant(db, actor.user_id, tenant.id, minimum_rank=ADMIN_RANK)]
+    if not visible_tenant_ids:
+        return []
+    return db.query(Secret).filter(Secret.tenant_id.in_(visible_tenant_ids)).order_by(Secret.id.desc()).all()
+
+
+@router.post("/secrets/superset-admin", response_model=SecretRead, status_code=201)
+def create_superset_admin_secret(
+    payload: SupersetAdminSecretCreate,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
     instance = db.get(SupersetInstance, payload.instance_id)
     if not instance:
         raise HTTPException(status_code=404, detail="Instance not found")
+    if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
+        raise HTTPException(status_code=403, detail="Actor cannot store secrets for this instance")
+    secret = store_superset_admin_secret(
+        db,
+        instance=instance,
+        username=payload.username,
+        password=payload.password,
+        provider=payload.provider,
+        actor_user_id=actor.user_id,
+    )
+    record_audit_event(
+        db,
+        action="secret.created",
+        target_type="secret",
+        target_id=secret.id,
+        actor_user_id=actor.user_id,
+        tenant_id=instance.tenant_id,
+        payload={"name": secret.name, "target_type": secret.target_type, "target_id": secret.target_id},
+    )
+    return secret
+
+
+def resolve_superset_admin_auth(db: Session, instance: SupersetInstance, payload: SupersetAdminAuthRequest) -> SupersetCredentials:
+    admin_username = payload.superset_admin_username
+    admin_password = payload.superset_admin_password
+    admin_provider = payload.superset_admin_provider
+    if payload.superset_admin_secret_id is not None:
+        try:
+            secret = load_superset_admin_secret(db, secret_id=payload.superset_admin_secret_id, instance=instance)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        admin_username = secret.username
+        admin_password = secret.password
+        admin_provider = secret.provider
+    if not admin_password:
+        raise HTTPException(status_code=422, detail="superset_admin_password or superset_admin_secret_id is required")
+    return SupersetCredentials(base_url=instance.url, username=admin_username, password=admin_password, provider=admin_provider)
+
+
+
+
+def resolve_default_superset_admin_auth(db: Session, instance: SupersetInstance, payload: SupersetAdminAuthRequest) -> SupersetCredentials:
+    if payload.superset_admin_secret_id is not None or payload.superset_admin_password:
+        return resolve_superset_admin_auth(db, instance, payload)
+
+    secret = (
+        db.query(Secret)
+        .filter(
+            Secret.target_type == "superset_instance",
+            Secret.target_id == str(instance.id),
+            Secret.name == "superset_admin_credentials",
+        )
+        .order_by(Secret.rotated_at.desc().nullslast(), Secret.created_at.desc())
+        .first()
+    )
+    if not secret:
+        raise HTTPException(
+            status_code=422,
+            detail="No admin credential was provided and no saved admin credential exists for this instance",
+        )
+    try:
+        loaded = load_superset_admin_secret(db, secret_id=secret.id, instance=instance)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return SupersetCredentials(base_url=instance.url, username=loaded.username, password=loaded.password, provider=loaded.provider)
+
+
+def generate_superset_password(length: int) -> str:
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%"
+    return "".join(secret_gen.choice(alphabet) for _ in range(length))
+
+def ensure_saved_docker_admin_secret(db: Session, instance: SupersetInstance, actor_user_id: int) -> None:
+    existing = (
+        db.query(Secret)
+        .filter(
+            Secret.target_type == "superset_instance",
+            Secret.target_id == str(instance.id),
+            Secret.name == "superset_admin_credentials",
+        )
+        .first()
+    )
+    if existing or instance.deployment_type != "docker":
+        return
+
+    tenant = db.get(Tenant, instance.tenant_id)
+    if not tenant:
+        return
+    compose_path = DockerProvisioner().template_dir / "tenants" / tenant.slug / "docker-compose.yml"
+    if not compose_path.exists():
+        return
+    match = re.search(r"--password ([^ )]+)", compose_path.read_text())
+    if not match:
+        return
+    store_superset_admin_secret(
+        db=db,
+        instance=instance,
+        username="admin",
+        password=match.group(1),
+        provider="db",
+        actor_user_id=actor_user_id,
+    )
+
+
+def login_to_superset_admin(db: Session, instance: SupersetInstance, payload: SupersetAdminAuthRequest) -> tuple[SupersetClient, str, str]:
+    client = SupersetClient(instance.url)
+    credentials = resolve_superset_admin_auth(db, instance, payload)
+    access_token = client.login(credentials)
+    csrf_token = client.csrf_token(access_token)
+    return client, access_token, csrf_token
+
+
+@router.post("/superset/sync-user", response_model=SupersetUserSyncResponse)
+def sync_user_to_superset(payload: SupersetUserSyncRequest, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
+    instance = db.get(SupersetInstance, payload.instance_id)
+    if not instance:
+        raise HTTPException(status_code=404, detail="Instance not found")
+    if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
+        raise HTTPException(status_code=403, detail="Actor cannot sync users for this instance")
     user = db.get(User, payload.user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -247,15 +544,17 @@ def sync_user_to_superset(payload: SupersetUserSyncRequest, db: Session = Depend
     if not platform_role:
         raise HTTPException(status_code=404, detail="Platform role not found")
 
+    credentials = resolve_superset_admin_auth(db, instance, payload)
+
     try:
         sync_result = sync_control_plane_user_to_superset(
             db,
             instance=instance,
             user=user,
             platform_role=platform_role,
-            admin_username=payload.superset_admin_username,
-            admin_password=payload.superset_admin_password,
-            admin_provider=payload.superset_admin_provider,
+            admin_username=credentials.username,
+            admin_password=credentials.password,
+            admin_provider=credentials.provider,
             superset_password=payload.superset_password,
             create_tenant_role=payload.create_tenant_role,
         )
@@ -267,7 +566,7 @@ def sync_user_to_superset(payload: SupersetUserSyncRequest, db: Session = Depend
         action="superset.user_synced",
         target_type="superset_user",
         target_id=sync_result["superset_user_id"],
-        actor_user_id=None,
+        actor_user_id=actor.user_id,
         tenant_id=instance.tenant_id,
         payload={
             "control_plane_user_id": user.id,
@@ -285,11 +584,329 @@ def sync_user_to_superset(payload: SupersetUserSyncRequest, db: Session = Depend
     }
 
 
-@router.post("/superset/sync-role-permissions-local", response_model=SupersetRolePermissionSyncResponse)
-def sync_superset_role_permissions_local(payload: SupersetRolePermissionSyncRequest, db: Session = Depends(get_db)):
+
+
+@router.post("/superset/issue-credentials", response_model=SupersetCredentialIssueResponse, status_code=201)
+def issue_superset_credentials(
+    payload: SupersetCredentialIssueRequest,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
     instance = db.get(SupersetInstance, payload.instance_id)
     if not instance:
         raise HTTPException(status_code=404, detail="Instance not found")
+    if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
+        raise HTTPException(status_code=403, detail="Actor cannot issue credentials for this instance")
+
+    user = db.get(User, payload.user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    platform_role = db.get(PlatformRole, payload.platform_role_id)
+    if not platform_role:
+        raise HTTPException(status_code=404, detail="Platform role not found")
+    if not can_assign_role(db, actor.user_id, instance.tenant_id, platform_role):
+        raise HTTPException(status_code=403, detail="Actor cannot issue equal or higher role credentials")
+
+    existing_assignment = (
+        db.query(UserTenantRole)
+        .filter(
+            UserTenantRole.user_id == user.id,
+            UserTenantRole.tenant_id == instance.tenant_id,
+            UserTenantRole.role_id == platform_role.id,
+        )
+        .first()
+    )
+    if not existing_assignment:
+        db.add(UserTenantRole(user_id=user.id, tenant_id=instance.tenant_id, role_id=platform_role.id, assigned_by=actor.user_id))
+        db.commit()
+
+    admin_auth_payload = SupersetAdminAuthRequest(
+        instance_id=payload.instance_id,
+        superset_admin_secret_id=payload.superset_admin_secret_id,
+        superset_admin_username=payload.superset_admin_username,
+        superset_admin_password=payload.superset_admin_password,
+        superset_admin_provider=payload.superset_admin_provider,
+    )
+    credentials = resolve_default_superset_admin_auth(db, instance, admin_auth_payload)
+
+    username = payload.superset_username or username_from_email(user.email)
+    password = payload.superset_password or generate_superset_password(payload.password_length)
+
+    try:
+        sync_result = sync_control_plane_user_to_superset(
+            db,
+            instance=instance,
+            user=user,
+            platform_role=platform_role,
+            admin_username=credentials.username,
+            admin_password=credentials.password,
+            admin_provider=credentials.provider,
+            superset_password=password,
+            create_tenant_role=payload.create_tenant_role,
+            superset_username=username,
+            fail_if_user_exists=True,
+        )
+    except (SupersetClientError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    secret = store_superset_user_secret(
+        db,
+        instance=instance,
+        user_id=user.id,
+        username=username,
+        password=password,
+        provider="db",
+        actor_user_id=actor.user_id,
+    )
+
+    login_url = f"{instance.url.rstrip('/')}/login/"
+    record_audit_event(
+        db,
+        action="superset.credentials_issued",
+        target_type="superset_user",
+        target_id=str(sync_result["superset_user_id"]),
+        actor_user_id=actor.user_id,
+        tenant_id=instance.tenant_id,
+        payload={
+            "control_plane_user_id": user.id,
+            "instance_id": instance.id,
+            "credential_secret_id": secret.id,
+            "superset_username": username,
+            "superset_role_id": sync_result["superset_role_id"],
+            "superset_role_name": sync_result["superset_role_name"],
+            "created_user": sync_result["created_user"],
+            "created_role": sync_result["created_role"],
+            "login_url": login_url,
+        },
+    )
+    return {
+        "instance_id": instance.id,
+        "tenant_id": instance.tenant_id,
+        "user_id": user.id,
+        "platform_role_id": platform_role.id,
+        "superset_user_id": sync_result["superset_user_id"],
+        "superset_username": username,
+        "superset_password": password,
+        "superset_role_id": sync_result["superset_role_id"],
+        "superset_role_name": sync_result["superset_role_name"],
+        "created_user": sync_result["created_user"],
+        "created_role": sync_result["created_role"],
+        "credential_secret_id": secret.id,
+        "login_url": login_url,
+    }
+
+
+@router.post("/superset/launch-access", response_model=SupersetCredentialIssueResponse, status_code=201)
+def launch_superset_access(
+    payload: SupersetLaunchAccessRequest,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    tenant = db.get(Tenant, payload.tenant_id)
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+    if not can_manage_tenant(db, actor.user_id, tenant.id, minimum_rank=ADMIN_RANK):
+        raise HTTPException(status_code=403, detail="Actor cannot launch access for this tenant")
+
+    instance = (
+        db.query(SupersetInstance)
+        .filter(SupersetInstance.tenant_id == tenant.id, SupersetInstance.status == Status.active)
+        .order_by(SupersetInstance.id.desc())
+        .first()
+    )
+    if not instance:
+        existing = (
+            db.query(SupersetInstance)
+            .filter(SupersetInstance.tenant_id == tenant.id, SupersetInstance.status != Status.deleted)
+            .order_by(SupersetInstance.id.desc())
+            .first()
+        )
+        if existing and existing.status in {Status.provisioning, Status.requested}:
+            raise HTTPException(
+                status_code=409,
+                detail="This organization's Superset instance is still provisioning. Check the dashboard before issuing credentials.",
+            )
+        had_existing = existing is not None
+        if not payload.provision_if_missing:
+            raise HTTPException(
+                status_code=409,
+                detail="This organization does not have an active Superset instance yet.",
+            )
+
+        port = payload.port
+        if port is None:
+            existing_instances = db.query(SupersetInstance).filter(SupersetInstance.status != Status.deleted).all()
+            used_ports = set()
+            for row in existing_instances:
+                if row.url:
+                    try:
+                        used_ports.add(int(row.url.rsplit(":", 1)[-1].split("/", 1)[0]))
+                    except ValueError:
+                        pass
+            port = 8089
+            while port in used_ports:
+                port += 1
+
+        redis_db = payload.redis_db
+        if redis_db is None:
+            used_dbs = _get_used_redis_dbs(db)
+            redis_db = next((idx for idx in range(1, 16) if idx not in used_dbs), 1)
+
+        instance = SupersetInstance(
+            tenant_id=tenant.id,
+            owner_user_id=tenant.owner_user_id or actor.user_id,
+            deployment_type=payload.deployment_type,
+            url=f"http://localhost:{port}",
+            metadata_db_ref=None,
+            status=Status.provisioning,
+            version="3.1.0",
+        )
+        db.add(instance)
+        db.commit()
+        db.refresh(instance)
+        resource_slug = _new_instance_resource_slug(db, tenant, instance.id, had_existing)
+        instance.metadata_db_ref = _metadata_db_ref_for_slug(resource_slug)
+        db.commit()
+        db.refresh(instance)
+
+        try:
+            provision_kwargs = {"tenant_slug": tenant.slug, "port": port, "redis_db": redis_db}
+            if resource_slug != tenant.slug:
+                provision_kwargs["instance_slug"] = resource_slug
+            provision_result = DockerProvisioner().provision(**provision_kwargs)
+            store_superset_admin_secret(
+                db=db,
+                instance=instance,
+                username="admin",
+                password=provision_result["admin_password"],
+                provider="db",
+                actor_user_id=actor.user_id,
+            )
+            instance.url = provision_result.get("url") or instance.url
+            instance.status = Status.active
+            db.commit()
+            db.refresh(instance)
+        except Exception as exc:
+            instance.status = Status.suspended
+            db.commit()
+            raise HTTPException(status_code=500, detail=f"Failed to provision Superset instance: {exc}") from exc
+
+    ensure_saved_docker_admin_secret(db, instance, actor.user_id)
+
+    issue_payload = SupersetCredentialIssueRequest(
+        instance_id=instance.id,
+        user_id=payload.user_id,
+        platform_role_id=payload.platform_role_id,
+        superset_username=payload.superset_username,
+        superset_password=payload.superset_password,
+        password_length=payload.password_length,
+        superset_admin_secret_id=payload.superset_admin_secret_id,
+        superset_admin_username=payload.superset_admin_username,
+        superset_admin_password=payload.superset_admin_password,
+        superset_admin_provider=payload.superset_admin_provider,
+        create_tenant_role=payload.create_tenant_role,
+    )
+    return issue_superset_credentials(issue_payload, db=db, actor=actor)
+
+
+@router.post("/superset/assets", response_model=SupersetAssetResponse)
+def list_superset_assets(payload: SupersetAdminAuthRequest, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
+    instance = db.get(SupersetInstance, payload.instance_id)
+    if not instance:
+        raise HTTPException(status_code=404, detail="Instance not found")
+    if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
+        raise HTTPException(status_code=403, detail="Actor cannot list assets for this instance")
+    try:
+        client, access_token, _ = login_to_superset_admin(db, instance, payload)
+        return {
+            "instance_id": instance.id,
+            "result": {
+                "databases": client.list_databases(access_token),
+                "datasets": client.list_datasets(access_token),
+                "charts": client.list_charts(access_token),
+            },
+        }
+    except SupersetClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/superset/databases", response_model=SupersetAssetResponse, status_code=201)
+def create_superset_database(payload: SupersetDatabaseCreate, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
+    instance = db.get(SupersetInstance, payload.instance_id)
+    if not instance:
+        raise HTTPException(status_code=404, detail="Instance not found")
+    if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
+        raise HTTPException(status_code=403, detail="Actor cannot create databases for this instance")
+    try:
+        client, access_token, csrf_token = login_to_superset_admin(db, instance, payload)
+        result = client.create_database(
+            access_token,
+            csrf_token,
+            database_name=payload.database_name,
+            sqlalchemy_uri=payload.sqlalchemy_uri,
+            expose_in_sqllab=payload.expose_in_sqllab,
+        )
+    except SupersetClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    record_audit_event(db, action="superset.database_created", target_type="superset_database", target_id=result.get("id"), actor_user_id=actor.user_id, tenant_id=instance.tenant_id, payload=result)
+    return {"instance_id": instance.id, "result": result}
+
+
+@router.post("/superset/datasets", response_model=SupersetAssetResponse, status_code=201)
+def create_superset_dataset(payload: SupersetDatasetCreate, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
+    instance = db.get(SupersetInstance, payload.instance_id)
+    if not instance:
+        raise HTTPException(status_code=404, detail="Instance not found")
+    if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
+        raise HTTPException(status_code=403, detail="Actor cannot create datasets for this instance")
+    try:
+        client, access_token, csrf_token = login_to_superset_admin(db, instance, payload)
+        result = client.create_dataset(
+            access_token,
+            csrf_token,
+            database_id=payload.database_id,
+            table_name=payload.table_name,
+            schema=payload.schema_name,
+            sql=payload.sql,
+        )
+    except SupersetClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    record_audit_event(db, action="superset.dataset_created", target_type="superset_dataset", target_id=result.get("id"), actor_user_id=actor.user_id, tenant_id=instance.tenant_id, payload=result)
+    return {"instance_id": instance.id, "result": result}
+
+
+@router.post("/superset/charts", response_model=SupersetAssetResponse, status_code=201)
+def create_superset_chart(payload: SupersetChartCreate, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
+    instance = db.get(SupersetInstance, payload.instance_id)
+    if not instance:
+        raise HTTPException(status_code=404, detail="Instance not found")
+    if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
+        raise HTTPException(status_code=403, detail="Actor cannot create charts for this instance")
+    try:
+        client, access_token, csrf_token = login_to_superset_admin(db, instance, payload)
+        result = client.create_chart(
+            access_token,
+            csrf_token,
+            slice_name=payload.slice_name,
+            datasource_id=payload.datasource_id,
+            datasource_type=payload.datasource_type,
+            viz_type=payload.viz_type,
+            params=payload.params,
+            dashboards=payload.dashboards,
+        )
+    except SupersetClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    record_audit_event(db, action="superset.chart_created", target_type="superset_chart", target_id=result.get("id"), actor_user_id=actor.user_id, tenant_id=instance.tenant_id, payload=result)
+    return {"instance_id": instance.id, "result": result}
+
+
+@router.post("/superset/sync-role-permissions-local", response_model=SupersetRolePermissionSyncResponse)
+def sync_superset_role_permissions_local(payload: SupersetRolePermissionSyncRequest, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
+    instance = db.get(SupersetInstance, payload.instance_id)
+    if not instance:
+        raise HTTPException(status_code=404, detail="Instance not found")
+    if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
+        raise HTTPException(status_code=403, detail="Actor cannot sync role permissions for this instance")
     try:
         sync_result = copy_superset_role_permissions_local(
             instance,
@@ -305,6 +922,7 @@ def sync_superset_role_permissions_local(payload: SupersetRolePermissionSyncRequ
         action="superset.role_permissions_synced",
         target_type="superset_role",
         target_id=payload.target_role_name,
+        actor_user_id=actor.user_id,
         tenant_id=instance.tenant_id,
         payload=sync_result,
     )
@@ -312,10 +930,12 @@ def sync_superset_role_permissions_local(payload: SupersetRolePermissionSyncRequ
 
 
 @router.post("/provisioning/prepare-local", response_model=InstanceRead, status_code=201)
-def prepare_local_superset_instance(payload: LocalProvisionPrepareRequest, db: Session = Depends(get_db)):
+def prepare_local_superset_instance(payload: LocalProvisionPrepareRequest, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     tenant = db.get(Tenant, payload.tenant_id)
     if not tenant:
         raise HTTPException(status_code=404, detail="Tenant not found")
+    if not can_manage_tenant(db, actor.user_id, tenant.id, minimum_rank=ADMIN_RANK):
+        raise HTTPException(status_code=403, detail="Actor cannot prepare instances for this tenant")
 
     config_path = write_tenant_superset_config(tenant_slug=tenant.slug, port=payload.port)
     metadata_db_ref = f"superset_{tenant.slug.replace('-', '_')}"
@@ -335,7 +955,278 @@ def prepare_local_superset_instance(payload: LocalProvisionPrepareRequest, db: S
         action="instance.local_prepared",
         target_type="superset_instance",
         target_id=instance.id,
+        actor_user_id=actor.user_id,
         tenant_id=tenant.id,
         payload={"config_path": str(config_path), "metadata_db_ref": metadata_db_ref, "port": payload.port},
     )
     return instance
+
+
+def _get_used_redis_dbs(db: Session) -> set[int]:
+    from src.control_plane.app.provisioning.docker_provisioner import DEFAULT_TEMPLATE_DIR
+    used_dbs = set()
+    try:
+        # 1. Scan DB active/provisioning/suspended/etc instances to get their slugs
+        instances = db.query(SupersetInstance).filter(SupersetInstance.status != Status.deleted).all()
+        for inst in instances:
+            tenant = db.query(Tenant).filter(Tenant.id == inst.tenant_id).first()
+            if tenant:
+                config_file = DEFAULT_TEMPLATE_DIR / "tenants" / tenant.slug / "superset_config.py"
+                if config_file.exists():
+                    try:
+                        content = config_file.read_text()
+                        for line in content.splitlines():
+                            if "REDIS_DB" in line and "=" in line:
+                                val = line.split("=")[-1].strip()
+                                val = val.split("#")[0].strip()
+                                used_dbs.add(int(val))
+                                break
+                    except Exception:
+                        pass
+    except Exception:
+        pass
+
+    # 2. Also scan tenants directory
+    try:
+        tenants_dir = DEFAULT_TEMPLATE_DIR / "tenants"
+        if tenants_dir.exists():
+            for tenant_dir in tenants_dir.iterdir():
+                if tenant_dir.is_dir():
+                    config_file = tenant_dir / "superset_config.py"
+                    if config_file.exists():
+                        try:
+                            content = config_file.read_text()
+                            for line in content.splitlines():
+                                if "REDIS_DB" in line and "=" in line:
+                                    val = line.split("=")[-1].strip()
+                                    val = val.split("#")[0].strip()
+                                    used_dbs.add(int(val))
+                                    break
+                        except Exception:
+                            pass
+    except Exception:
+        pass
+    return used_dbs
+
+
+def _async_provision_task(instance_id: int, tenant_slug: str, instance_slug: str, port: int, redis_db: int, actor_user_id: int):
+    """Background task to run DockerProvisioner and update SupersetInstance status."""
+    db = SessionLocal()
+    try:
+        provisioner = DockerProvisioner()
+        # 1. Run provisioner
+        provision_kwargs = {"tenant_slug": tenant_slug, "port": port, "redis_db": redis_db}
+        if instance_slug != tenant_slug:
+            provision_kwargs["instance_slug"] = instance_slug
+        res = provisioner.provision(**provision_kwargs)
+        
+        instance = db.query(SupersetInstance).filter(SupersetInstance.id == instance_id).first()
+        if not instance:
+            log.error(f"SupersetInstance with id {instance_id} not found in background task.")
+            return
+
+        # 2. Save credentials
+        store_superset_admin_secret(
+            db=db,
+            instance=instance,
+            username="admin",
+            password=res["admin_password"],
+            provider="db",
+            actor_user_id=actor_user_id
+        )
+
+        # 3. Periodically check health check for up to 2 minutes
+        is_healthy = False
+        for _ in range(24):
+            time.sleep(5)
+            status_info = provisioner.get_containers_status(instance_slug)
+            if status_info.get("status") == "active":
+                is_healthy = True
+                break
+            elif status_info.get("status") == "error":
+                break
+
+        # Refresh database session state
+        instance = db.query(SupersetInstance).filter(SupersetInstance.id == instance_id).first()
+        if instance:
+            if is_healthy:
+                instance.status = Status.active
+            else:
+                instance.status = Status.suspended
+            db.commit()
+    except Exception as exc:
+        log.exception(f"Exception raised during provisioning of tenant: {tenant_slug}")
+        try:
+            instance = db.query(SupersetInstance).filter(SupersetInstance.id == instance_id).first()
+            if instance:
+                instance.status = Status.suspended
+                db.commit()
+        except Exception:
+            pass
+    finally:
+        db.close()
+
+
+@router.post("/instances/provision", response_model=InstanceRead, status_code=201)
+def provision_instance(
+    payload: InstanceProvisionRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor)
+):
+    tenant = db.query(Tenant).filter(Tenant.id == payload.tenant_id).first()
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+
+    if not can_manage_tenant(db, actor.user_id, tenant.id, minimum_rank=ADMIN_RANK):
+        raise HTTPException(status_code=403, detail="Actor cannot provision instances for this tenant")
+
+    existing_for_tenant = db.query(SupersetInstance).filter(
+        SupersetInstance.tenant_id == tenant.id,
+        SupersetInstance.status != Status.deleted
+    ).first()
+    had_existing = existing_for_tenant is not None
+
+    # Port auto-allocation: if port is not provided, query existing active/provisioning/etc instances to find the next unused port starting from 8089.
+    port = payload.port
+    if port is None:
+        existing_instances = db.query(SupersetInstance).filter(SupersetInstance.status != Status.deleted).all()
+        used_ports = set()
+        for inst in existing_instances:
+            if inst.url:
+                try:
+                    parts = inst.url.split(":")
+                    if len(parts) >= 3:
+                        used_ports.add(int(parts[-1].split("/")[0]))
+                except ValueError:
+                    pass
+        port = 8089
+        while port in used_ports:
+            port += 1
+
+    # Redis DB auto-allocation: if redis_db is not provided, auto-allocate the next database index (1-15).
+    redis_db = payload.redis_db
+    if redis_db is None:
+        used_dbs = _get_used_redis_dbs(db)
+        for i in range(1, 16):
+            if i not in used_dbs:
+                redis_db = i
+                break
+        if redis_db is None:
+            redis_db = 1
+
+    # Save a new SupersetInstance record with status Status.provisioning.
+    instance = SupersetInstance(
+        tenant_id=tenant.id,
+        owner_user_id=tenant.owner_user_id or actor.user_id,
+        deployment_type=payload.deployment_type,
+        url=f"http://localhost:{port}",
+        metadata_db_ref=None,
+        status=Status.provisioning,
+        version="3.1.0"
+    )
+    db.add(instance)
+    db.commit()
+    db.refresh(instance)
+    resource_slug = _new_instance_resource_slug(db, tenant, instance.id, had_existing)
+    instance.metadata_db_ref = _metadata_db_ref_for_slug(resource_slug)
+    db.commit()
+    db.refresh(instance)
+
+    record_audit_event(
+        db,
+        action="instance.provisioning_started",
+        target_type="superset_instance",
+        target_id=instance.id,
+        actor_user_id=actor.user_id,
+        tenant_id=tenant.id,
+        payload={"url": instance.url, "port": port, "redis_db": redis_db, "instance_slug": resource_slug}
+    )
+
+    # Trigger the DockerProvisioner's provision method asynchronously using FastAPI's BackgroundTasks.
+    background_tasks.add_task(
+        _async_provision_task,
+        instance_id=instance.id,
+        tenant_slug=tenant.slug,
+        instance_slug=resource_slug,
+        port=port,
+        redis_db=redis_db,
+        actor_user_id=actor.user_id
+    )
+
+    return instance
+
+
+@router.post("/instances/{instance_id}/deprovision", response_model=InstanceRead)
+def deprovision_instance(
+    instance_id: int,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor)
+):
+    instance = db.query(SupersetInstance).filter(SupersetInstance.id == instance_id).first()
+    if not instance:
+        raise HTTPException(status_code=404, detail="Instance not found")
+
+    if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
+        raise HTTPException(status_code=403, detail="Actor cannot deprovision instances for this tenant")
+
+    tenant = db.query(Tenant).filter(Tenant.id == instance.tenant_id).first()
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+
+    if instance.status == Status.deleted:
+        raise HTTPException(status_code=400, detail="Instance is already deprovisioned")
+
+    # Stop this instance's container stack using the resource slug stored in metadata_db_ref.
+    provisioner = DockerProvisioner()
+    resource_slug = _resource_slug_from_metadata_ref(instance, tenant)
+    try:
+        provisioner.deprovision(resource_slug)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to deprovision containers: {exc}")
+
+    # Update the instance status to Status.deleted (representing deleted).
+    instance.status = Status.deleted
+    db.commit()
+    db.refresh(instance)
+
+    record_audit_event(
+        db,
+        action="instance.deprovisioned",
+        target_type="superset_instance",
+        target_id=instance.id,
+        actor_user_id=actor.user_id,
+        tenant_id=tenant.id,
+        payload={"url": instance.url, "instance_slug": resource_slug}
+    )
+
+    return instance
+
+
+@router.get("/instances/{instance_id}/containers")
+def get_instance_containers(
+    instance_id: int,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor)
+):
+    instance = db.query(SupersetInstance).filter(SupersetInstance.id == instance_id).first()
+    if not instance:
+        raise HTTPException(status_code=404, detail="Instance not found")
+
+    if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
+        raise HTTPException(status_code=403, detail="Actor cannot view container status for this tenant")
+
+    tenant = db.query(Tenant).filter(Tenant.id == instance.tenant_id).first()
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+
+    # Query this instance's container status using the resource slug stored in metadata_db_ref.
+    provisioner = DockerProvisioner()
+    resource_slug = _resource_slug_from_metadata_ref(instance, tenant)
+    status_info = provisioner.get_containers_status(resource_slug)
+
+    if status_info.get("status") == "error":
+        raise HTTPException(status_code=500, detail=status_info.get("error"))
+
+    return status_info
+
