@@ -89,4 +89,6 @@ The provisioning flow originally enforced one non-deleted Superset instance per 
 - organization slug, used by the control-plane security context
 - instance resource slug, used for Docker resources and Superset metadata database names
 
-Launch Access still reuses the latest active instance for normal login creation. The explicit provisioning endpoint can create additional instances for the same organization.
+Launch Access reuses the latest active instance for normal login creation unless `force_new_instance=true` is supplied. In the admin portal this is exposed as `Provision a new Superset instance for this launch`. The explicit `/instances/provision` endpoint can also create additional instances for the same organization.
+
+When credentials are issued for a Superset user that already exists, the sync layer now preserves existing Superset role ids and appends the newly requested role. This keeps a user from losing an earlier role when another role is issued for the same organization or instance.

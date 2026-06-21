@@ -1,3 +1,5 @@
+from unittest import mock
+
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -5,7 +7,9 @@ from sqlalchemy.pool import StaticPool
 
 from src.control_plane.app.db.session import Base, get_db
 from src.control_plane.app.main import app
-from src.control_plane.app.models.entities import PlatformRole, SupersetInstance, Tenant, User, UserTenantRole
+from src.control_plane.app.integrations.superset_client import SupersetClientError
+from src.control_plane.app.models.entities import PlatformRole, Secret, SupersetInstance, Tenant, User, UserTenantRole
+from src.control_plane.app.services.superset_sync import sync_control_plane_user_to_superset
 
 API_KEY = "dev-control-plane-key"
 
@@ -37,7 +41,9 @@ def auth_headers(actor_id: int):
     return {"X-Control-Plane-API-Key": API_KEY, "X-Actor-User-Id": str(actor_id)}
 
 
-def test_superset_admin_secret_is_stored_without_plaintext_response():
+@mock.patch("src.control_plane.app.api.routes.SupersetClient")
+def test_superset_admin_secret_is_stored_without_plaintext_response(mock_superset_client_class):
+    mock_superset_client_class.return_value.login.return_value = "token"
     client, db, actor_id, instance_id = build_client()
     try:
         response = client.post(
@@ -56,6 +62,25 @@ def test_superset_admin_secret_is_stored_without_plaintext_response():
         listed = list_response.json()
         assert listed[0]["id"] == body["id"]
         assert "ciphertext" not in listed[0]
+        mock_superset_client_class.return_value.login.assert_called_once()
+    finally:
+        db.close()
+        app.dependency_overrides.clear()
+
+
+@mock.patch("src.control_plane.app.api.routes.SupersetClient")
+def test_superset_admin_secret_rejects_invalid_credentials(mock_superset_client_class):
+    mock_superset_client_class.return_value.login.side_effect = SupersetClientError("401 Unauthorized")
+    client, db, actor_id, instance_id = build_client()
+    try:
+        response = client.post(
+            "/api/v1/secrets/superset-admin",
+            headers=auth_headers(actor_id),
+            json={"instance_id": instance_id, "username": "admin", "password": "wrong", "provider": "db"},
+        )
+        assert response.status_code == 400
+        assert "credential validation failed" in response.json()["detail"].lower()
+        assert db.query(Secret).count() == 0
     finally:
         db.close()
         app.dependency_overrides.clear()
@@ -81,3 +106,139 @@ def test_instance_lifecycle_accepts_requested_and_rejects_unknown_status():
     finally:
         db.close()
         app.dependency_overrides.clear()
+
+@mock.patch("src.control_plane.app.services.superset_sync.copy_role_permissions", return_value=0)
+@mock.patch("src.control_plane.app.services.superset_sync.SupersetClient")
+def test_sync_existing_superset_user_updates_password_and_role(mock_client_class, _mock_copy_permissions):
+    client, db, actor_id, instance_id = build_client()
+    try:
+        role = PlatformRole(name="User", description="", level_rank=10)
+        user = User(email="repeat@example.local", display_name="Repeat User")
+        db.add_all([role, user])
+        db.commit()
+        instance = db.get(SupersetInstance, instance_id)
+
+        superset = mock_client_class.return_value
+        superset.login.return_value = "access"
+        superset.csrf_token.return_value = "csrf"
+        superset.find_role_id_by_name.return_value = 3
+        superset.find_user_id_by_username.return_value = 44
+        superset.list_users.return_value = {"result": []}
+        superset.update_user.return_value = {"id": 44}
+
+        result = sync_control_plane_user_to_superset(
+            db,
+            instance=instance,
+            user=user,
+            platform_role=role,
+            admin_username="admin",
+            admin_password="adminpw",
+            admin_provider="db",
+            superset_password="NewPass123!",
+            create_tenant_role=False,
+            superset_username="repeat",
+            fail_if_user_exists=False,
+        )
+
+        assert result["superset_user_id"] == 44
+        assert result["created_user"] is False
+        superset.update_user.assert_called_once()
+        _, args, kwargs = superset.update_user.mock_calls[0]
+        assert args[2] == 44
+        assert kwargs["password"] == "NewPass123!"
+        assert kwargs["role_ids"] == [3]
+        superset.create_user.assert_not_called()
+    finally:
+        db.close()
+        app.dependency_overrides.clear()
+
+
+@mock.patch("src.control_plane.app.services.superset_sync.copy_role_permissions", return_value=0)
+@mock.patch("src.control_plane.app.services.superset_sync.SupersetClient")
+def test_sync_existing_superset_user_preserves_existing_roles(mock_client_class, _mock_copy_permissions):
+    client, db, actor_id, instance_id = build_client()
+    try:
+        role = PlatformRole(name="Manager", description="", level_rank=50)
+        user = User(email="multi.role@example.local", display_name="Multi Role")
+        db.add_all([role, user])
+        db.commit()
+        instance = db.get(SupersetInstance, instance_id)
+
+        superset = mock_client_class.return_value
+        superset.login.return_value = "access"
+        superset.csrf_token.return_value = "csrf"
+        superset.find_role_id_by_name.return_value = 3
+        superset.find_user_id_by_username.return_value = 44
+        superset.list_users.return_value = {"result": [{"id": 44, "roles": [{"id": 2, "name": "TenantAUser"}]}]}
+        superset.update_user.return_value = {"id": 44}
+
+        result = sync_control_plane_user_to_superset(
+            db,
+            instance=instance,
+            user=user,
+            platform_role=role,
+            admin_username="admin",
+            admin_password="adminpw",
+            admin_provider="db",
+            superset_password="SecondPass123!",
+            create_tenant_role=False,
+            superset_username="multi_role",
+            fail_if_user_exists=False,
+        )
+
+        assert result["superset_user_id"] == 44
+        _, args, kwargs = superset.update_user.mock_calls[0]
+        assert args[2] == 44
+        assert kwargs["role_ids"] == [2, 3]
+        superset.create_user.assert_not_called()
+    finally:
+        db.close()
+        app.dependency_overrides.clear()
+
+@mock.patch("src.control_plane.app.services.superset_sync.copy_role_permissions", return_value=0)
+@mock.patch("src.control_plane.app.services.superset_sync.SupersetClient")
+def test_sync_existing_superset_user_matches_by_email_when_username_changes(mock_client_class, _mock_copy_permissions):
+    client, db, actor_id, instance_id = build_client()
+    try:
+        role = PlatformRole(name="User", description="", level_rank=10)
+        user = User(email="same.email@example.local", display_name="Same Email")
+        db.add_all([role, user])
+        db.commit()
+        instance = db.get(SupersetInstance, instance_id)
+
+        superset = mock_client_class.return_value
+        superset.login.return_value = "access"
+        superset.csrf_token.return_value = "csrf"
+        superset.find_role_id_by_name.return_value = 3
+        superset.find_user_id_by_username.return_value = None
+        superset.find_user_id_by_email.return_value = 45
+        superset.list_users.return_value = {"result": []}
+        superset.update_user.return_value = {"id": 45}
+
+        result = sync_control_plane_user_to_superset(
+            db,
+            instance=instance,
+            user=user,
+            platform_role=role,
+            admin_username="admin",
+            admin_password="adminpw",
+            admin_provider="db",
+            superset_password="ChangedPass123!",
+            create_tenant_role=False,
+            superset_username="new_username",
+            fail_if_user_exists=False,
+        )
+
+        assert result["superset_user_id"] == 45
+        assert result["created_user"] is False
+        superset.find_user_id_by_email.assert_called_once_with("access", "same.email@example.local")
+        superset.update_user.assert_called_once()
+        _, args, kwargs = superset.update_user.mock_calls[0]
+        assert args[2] == 45
+        assert kwargs["username"] == "new_username"
+        assert kwargs["password"] == "ChangedPass123!"
+        superset.create_user.assert_not_called()
+    finally:
+        db.close()
+        app.dependency_overrides.clear()
+

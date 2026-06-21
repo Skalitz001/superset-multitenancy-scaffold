@@ -52,6 +52,11 @@ function badge(value) {
   return `<span class="badge ${cls}">${v}</span>`;
 }
 
+function deleteButton(type, id, label, disabled = false) {
+  const title = disabled ? "Already deleted" : `Delete ${label}`;
+  return `<button class="btn-danger-link" type="button" data-delete-type="${safe(type)}" data-delete-id="${safe(id)}" data-delete-label="${safe(label)}" title="${safe(title)}" ${disabled ? "disabled" : ""}>Delete</button>`;
+}
+
 function payloadFromForm(form) {
   const data = new FormData(form);
   const payload = {};
@@ -60,9 +65,14 @@ function payloadFromForm(form) {
     "superset_admin_secret_id", "parent_tenant_id", "owner_user_id",
     "database_id", "datasource_id", "port",
   ]);
+  const boolFields = new Set(["force_new_instance"]);
   for (const [key, value] of data.entries()) {
     if (value === "") continue;
-    payload[key] = intFields.has(key) || key.endsWith("_id") ? Number(value) : value;
+    if (boolFields.has(key)) {
+      payload[key] = value === "on" || value === "true" || value === "1";
+    } else {
+      payload[key] = intFields.has(key) || key.endsWith("_id") ? Number(value) : value;
+    }
   }
   return payload;
 }
@@ -70,7 +80,7 @@ function payloadFromForm(form) {
 async function api(path, options = {}) {
   const headers = { ...authHeaders(), ...(options.headers || {}) };
   if (options.body && !headers["content-type"]) headers["content-type"] = "application/json";
-  const response = await fetch(`/api/v1${path}`, { ...options, headers });
+  const response = await fetch(`/api/v1${path}`, { ...options, headers, cache: "no-store" });
   const text = await response.text();
   let body = null;
   try { body = text ? JSON.parse(text) : null; } catch { body = text; }
@@ -130,6 +140,11 @@ async function loadUsersRoles() {
     { label: "Org", render: (r) => { const t = state.tenants.find((t) => t.id === r.tenant_id); return safe(t ? t.name : `#${r.tenant_id}`); } },
     { label: "Role", render: (r) => { const role = roles.find((rl) => rl.id === r.role_id); return safe(role ? role.name : `#${r.role_id}`); } },
     { label: "By", render: (r) => { const u = users.find((u) => u.id === r.assigned_by); return safe(u ? u.display_name : r.assigned_by || "—"); } },
+    { label: "", render: (r) => {
+      const u = users.find((u) => u.id === r.user_id);
+      const role = roles.find((rl) => rl.id === r.role_id);
+      return deleteButton("role-assignment", r.id, `${u ? u.display_name : `#${r.user_id}`} ${role ? role.name : `role #${r.role_id}`}`);
+    } },
   ]);
 }
 
@@ -144,6 +159,7 @@ async function loadTenants() {
     { label: "Parent", render: (r) => { const p = state.tenants.find((t) => t.id === r.parent_tenant_id); return safe(p ? p.name : "—"); } },
     { label: "Status", render: (r) => badge(r.status) },
     { label: "Created", render: (r) => formatDate(r.created_at) },
+    { label: "", render: (r) => deleteButton("tenant", r.id, r.name, r.status === "deleted") },
   ]);
 }
 
@@ -157,7 +173,7 @@ async function loadInstances() {
     { label: "URL", key: "url" },
     { label: "Type", key: "deployment_type" },
     { label: "Status", render: (r) => badge(r.status) },
-    { label: "", render: (r) => `<a class="open-link" href="${safe(r.url)}" target="_blank" rel="noreferrer">Open ↗</a>` },
+    { label: "", render: (r) => `<div class="row-actions"><a class="open-link" href="${safe(r.url)}" target="_blank" rel="noreferrer">Open ↗</a>${deleteButton("instance", r.id, instanceLabel(r), r.status === "deleted")}</div>` },
   ]);
 
   if (state.instances[0]) await loadHealth(state.instances[0].id);
@@ -175,7 +191,12 @@ async function loadHealth(instanceId) {
 
 async function loadSecrets() {
   state.secrets = await api("/secrets");
-  const adminSecrets = state.secrets.filter((s) => s.name === "superset_admin_credentials" && s.target_type === "superset_instance");
+  const liveInstanceIds = new Set(state.instances.filter((i) => i.status !== "deleted").map((i) => String(i.id)));
+  const adminSecrets = state.secrets.filter((s) =>
+    s.name === "superset_admin_credentials" &&
+    s.target_type === "superset_instance" &&
+    liveInstanceIds.has(String(s.target_id))
+  );
   fillSelect(
     'select[name="superset_admin_secret_id"]',
     adminSecrets,
@@ -195,7 +216,8 @@ async function loadSecrets() {
 }
 
 async function refreshOverview() {
-  await Promise.all([loadTenants(), loadUsersRoles(), loadInstances(), loadSecrets()]);
+  await Promise.all([loadTenants(), loadUsersRoles(), loadInstances()]);
+  await loadSecrets();
   $("#tenantCount").textContent = state.tenants.length;
   $("#userCount").textContent = state.users.length;
   const activeUsers = state.users.filter((user) => user.status === "active").length;
@@ -265,7 +287,8 @@ async function loadAssets() {
 }
 
 async function loadSyncRefs() {
-  await Promise.all([loadUsersRoles(), loadTenants(), loadInstances(), loadSecrets()]);
+  await Promise.all([loadUsersRoles(), loadTenants(), loadInstances()]);
+  await loadSecrets();
 }
 
 /* ─── Formatters ──────────────────────────────────────── */
@@ -296,6 +319,7 @@ function showOutput(selector, data) {
 function renderLaunchResult(result) {
   const el = $("#launchResult");
   if (!el) return;
+  el.removeAttribute("aria-busy");
   const user = state.users.find((row) => row.id === result.user_id);
   const tenant = state.tenants.find((row) => row.id === result.tenant_id);
   el.innerHTML = `
@@ -311,6 +335,54 @@ function renderLaunchResult(result) {
       <p class="result-note">Password is shown once here and stored encrypted for admin recovery.</p>
     </div>
   `;
+}
+
+function renderLaunchProgress(payload = {}) {
+  const el = $("#launchResult");
+  if (!el) return;
+  const mode = payload.force_new_instance ? "Provisioning a new Superset instance" : "Finding or provisioning the Superset instance";
+  el.setAttribute("aria-busy", "true");
+  el.innerHTML = `
+    <div class="result-progress">
+      <div class="launch-spinner" aria-hidden="true"></div>
+      <p class="eyebrow">Backend is working</p>
+      <h3>${safe(mode)}</h3>
+      <p>Keep this page open until credentials appear. Provisioning can take a few minutes while files are generated, containers start, admin login is verified, and the Superset user is synced.</p>
+      <ol class="progress-steps">
+        <li>Reserve port and metadata database</li>
+        <li>Render Docker Compose and Superset config</li>
+        <li>Start Superset and validate admin credentials</li>
+        <li>Create or update the Superset user and role</li>
+      </ol>
+    </div>
+  `;
+}
+
+function renderLaunchError(error) {
+  const el = $("#launchResult");
+  if (!el) return;
+  el.removeAttribute("aria-busy");
+  el.innerHTML = `
+    <div class="result-error">
+      <p class="eyebrow">Launch failed</p>
+      <h3>Backend did not finish the request</h3>
+      <p>${safe(error.message || error)}</p>
+    </div>
+  `;
+}
+
+function setLaunchFormBusy(form, busy) {
+  const submit = form.querySelector("button[type=submit]");
+  Array.from(form.elements).forEach((control) => { control.disabled = busy; });
+  if (submit) submit.textContent = busy ? "Working... wait for credentials" : "Create Login & Launch Link";
+}
+
+async function refreshAfterLaunch(result) {
+  await Promise.all([loadTenants(), loadUsersRoles()]);
+  await loadInstances();
+  await loadSecrets();
+  await refreshOverview();
+  renderLaunchResult(result);
 }
 
 /* ─── Form Submission ─────────────────────────────────── */
@@ -348,6 +420,36 @@ function wireDrawers() {
 }
 
 /* ─── Navigation ──────────────────────────────────────── */
+
+async function confirmAndDelete(type, id, label) {
+  const endpoints = {
+    tenant: `/tenants/${id}`,
+    instance: `/instances/${id}`,
+    "role-assignment": `/role-assignments/${id}`,
+  };
+  const refreshers = {
+    tenant: async () => { await Promise.all([loadTenants(), loadUsersRoles(), loadInstances()]); },
+    instance: async () => { await Promise.all([loadInstances(), loadSecrets()]); },
+    "role-assignment": loadUsersRoles,
+  };
+  const endpoint = endpoints[type];
+  if (!endpoint) return;
+  const names = { tenant: "organization", instance: "instance", "role-assignment": "role assignment" };
+  if (!window.confirm(`Delete ${names[type]} "${label}"?`)) return;
+  await run("Deleting", async () => {
+    await api(endpoint, { method: "DELETE" });
+    await refreshers[type]();
+    await refreshOverview();
+  });
+}
+
+function wireTableActions() {
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-delete-type]");
+    if (!button || button.disabled) return;
+    confirmAndDelete(button.dataset.deleteType, button.dataset.deleteId, button.dataset.deleteLabel);
+  });
+}
 
 function wireNavigation() {
   $$(".nav-btn").forEach((button) => {
@@ -394,11 +496,28 @@ function wireForms() {
   $("#launchAccessForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     await run("Creating login and launch link", async () => {
-      const result = await api("/superset/launch-access", { method: "POST", body: JSON.stringify(payloadFromForm(e.target)) });
-      renderLaunchResult(result);
-      e.target.reset();
-      $("#la_length").value = "14";
-      await Promise.all([loadUsersRoles(), loadSecrets()]);
+      const form = e.target;
+      const payload = payloadFromForm(form);
+      renderLaunchProgress(payload);
+      setLaunchFormBusy(form, true);
+      try {
+        const result = await api("/superset/launch-access", { method: "POST", body: JSON.stringify(payload) });
+        renderLaunchResult(result);
+        form.reset();
+        $("#la_length").value = "14";
+        $("#la_admin_user").value = "admin";
+        try {
+          await refreshAfterLaunch(result);
+        } catch (error) {
+          console.error(error);
+          toast(`Dashboard refresh failed: ${error.message}`, "error");
+        }
+      } catch (error) {
+        renderLaunchError(error);
+        throw error;
+      } finally {
+        setLaunchFormBusy(form, false);
+      }
     });
   });
 
@@ -565,6 +684,7 @@ function initAuth() {
 window.addEventListener("DOMContentLoaded", async () => {
   initAuth();
   wireNavigation();
+  wireTableActions();
   wireDrawers();
   wireForms();
   await run("Loading dashboard", refreshOverview);

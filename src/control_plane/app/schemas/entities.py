@@ -65,9 +65,12 @@ class ProvisioningDryRunRequest(BaseModel):
 
 class InstanceProvisionRequest(BaseModel):
     tenant_id: int
-    deployment_type: str = "dedicated"
+    deployment_type: str = "docker"
     port: int | None = None
     redis_db: int | None = None
+    superset_admin_username: str = "admin"
+    superset_admin_password: str | None = None
+    superset_admin_provider: str = "db"
 
 
 
@@ -142,9 +145,10 @@ class SupersetLaunchAccessRequest(BaseModel):
     superset_admin_provider: str = "db"
     create_tenant_role: bool = True
     provision_if_missing: bool = True
-    deployment_type: str = "dedicated"
+    deployment_type: str = "docker"
     port: int | None = None
     redis_db: int | None = None
+    force_new_instance: bool = False
 
 
 class SupersetCredentialIssueResponse(BaseModel):

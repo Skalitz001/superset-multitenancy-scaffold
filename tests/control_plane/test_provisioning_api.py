@@ -51,7 +51,7 @@ def test_provision_instance_success(mock_store_secret, mock_docker_provisioner_c
         "config_file": "mock_config",
         "metadata_db": "superset_tenant_a",
         "superset_secret_key": "secret",
-        "admin_password": "mypassword",
+        "admin_password": "provided-admin-pw",
         "url": "http://localhost:8089"
     }
     mock_provisioner.get_containers_status.return_value = {"status": "active", "containers": {}}
@@ -62,12 +62,13 @@ def test_provision_instance_success(mock_store_secret, mock_docker_provisioner_c
     # so the background task uses the exact same database.
     # We also mock time.sleep so the test runs instantly.
     with mock.patch("src.control_plane.app.api.routes.SessionLocal", return_value=db), \
+         mock.patch("src.control_plane.app.api.routes.wait_for_superset_admin_login"), \
          mock.patch("time.sleep", return_value=None):
          
         response = client.post(
             "/api/v1/instances/provision",
             headers=auth_headers(actor_id),
-            json={"tenant_id": tenant_id, "deployment_type": "dedicated", "port": 8089, "redis_db": 1}
+            json={"tenant_id": tenant_id, "deployment_type": "docker", "port": 8089, "redis_db": 1, "superset_admin_password": "provided-admin-pw"}
         )
         assert response.status_code == 201
         data = response.json()
@@ -80,16 +81,18 @@ def test_provision_instance_success(mock_store_secret, mock_docker_provisioner_c
         instance = db.query(SupersetInstance).filter(SupersetInstance.tenant_id == tenant_id).first()
         assert instance is not None
         assert instance.status == Status.active
+        assert instance.deployment_type == "docker"
 
         mock_provisioner.provision.assert_called_once_with(
             tenant_slug="tenant-a",
             port=8089,
-            redis_db=1
+            redis_db=1,
+            admin_password="provided-admin-pw",
         )
         mock_store_secret.assert_called_once()
         _, kwargs = mock_store_secret.call_args
         assert kwargs["username"] == "admin"
-        assert kwargs["password"] == "mypassword"
+        assert kwargs["password"] == "provided-admin-pw"
 
 
 @mock.patch("src.control_plane.app.api.routes.DockerProvisioner")
@@ -104,6 +107,7 @@ def test_provision_instance_port_and_redis_auto_allocation(mock_docker_provision
         "admin_password": "mypassword",
         "url": "http://localhost:8089"
     }
+    mock_provisioner.get_containers_status.return_value = {"status": "active", "containers": {}}
 
     client, db, actor_id, tenant_id = build_client()
     
@@ -123,6 +127,7 @@ def test_provision_instance_port_and_redis_auto_allocation(mock_docker_provision
     new_tenant_id = new_tenant.id
     
     with mock.patch("src.control_plane.app.api.routes.SessionLocal", return_value=db), \
+         mock.patch("src.control_plane.app.api.routes.wait_for_superset_admin_login"), \
          mock.patch("time.sleep", return_value=None):
          
         response = client.post(
@@ -165,6 +170,7 @@ def test_provision_instance_allows_second_instance_for_same_tenant(mock_docker_p
     db.commit()
 
     with mock.patch('src.control_plane.app.api.routes.SessionLocal', return_value=db), \
+         mock.patch('src.control_plane.app.api.routes.wait_for_superset_admin_login'), \
          mock.patch('time.sleep', return_value=None):
         response = client.post(
             "/api/v1/instances/provision",
@@ -310,7 +316,7 @@ def test_issue_superset_credentials_generates_binds_and_stores_secret(mock_sync)
     assert kwargs["admin_password"] == "adminpw"
     assert kwargs["superset_username"] == "junior.login"
     assert kwargs["superset_password"] == "JuniorPass123!"
-    assert kwargs["fail_if_user_exists"] is True
+    assert kwargs["fail_if_user_exists"] is False
 
 
 @mock.patch("src.control_plane.app.api.routes.sync_control_plane_user_to_superset")
@@ -391,6 +397,62 @@ def test_launch_access_uses_active_tenant_instance_and_returns_login(mock_sync):
     mock_sync.assert_called_once()
 
 
+@mock.patch("src.control_plane.app.api.routes.sync_control_plane_user_to_superset")
+@mock.patch("src.control_plane.app.api.routes.wait_for_superset_admin_login")
+@mock.patch("src.control_plane.app.api.routes.DockerProvisioner")
+def test_launch_access_can_force_new_instance_for_existing_tenant(mock_docker_provisioner_class, mock_wait_for_admin_login, mock_sync):
+    mock_provisioner = mock.Mock()
+    mock_docker_provisioner_class.return_value = mock_provisioner
+    mock_provisioner.provision.return_value = {
+        "compose_file": "mock_compose",
+        "config_file": "mock_config",
+        "metadata_db": "superset_tenant_a_99",
+        "superset_secret_key": "secret",
+        "admin_password": "NewAdmin123!",
+        "url": "http://localhost:8090",
+    }
+    mock_sync.return_value = {
+        "superset_user_id": 66,
+        "superset_role_id": 10,
+        "superset_role_name": "TenantAManager",
+        "created_user": True,
+        "created_role": True,
+    }
+    client, db, actor_id, tenant_id = build_client()
+    role = PlatformRole(name="Manager", description="", level_rank=50)
+    junior = User(email="manager@example.local", display_name="Manager User")
+    existing = SupersetInstance(tenant_id=tenant_id, url="http://localhost:8089", status=Status.active, deployment_type="docker")
+    db.add_all([role, junior, existing])
+    db.commit()
+
+    response = client.post(
+        "/api/v1/superset/launch-access",
+        headers=auth_headers(actor_id),
+        json={
+            "tenant_id": tenant_id,
+            "user_id": junior.id,
+            "platform_role_id": role.id,
+            "superset_username": "manager.user",
+            "superset_password": "ManagerPass123!",
+            "superset_admin_password": "NewAdmin123!",
+            "force_new_instance": True,
+        },
+    )
+
+    assert response.status_code == 201
+    data = response.json()
+    assert data["instance_id"] != existing.id
+    assert data["login_url"] == "http://localhost:8090/login/"
+    instances = db.query(SupersetInstance).filter(SupersetInstance.tenant_id == tenant_id).all()
+    assert len(instances) == 2
+    created = db.get(SupersetInstance, data["instance_id"])
+    assert created.status == Status.active
+    _, provision_kwargs = mock_provisioner.provision.call_args
+    assert provision_kwargs["tenant_slug"] == "tenant-a"
+    assert provision_kwargs["instance_slug"] == f"tenant-a-{created.id}"
+    assert provision_kwargs["admin_password"] == "NewAdmin123!"
+
+
 def test_launch_access_rejects_existing_inactive_instance():
     client, db, actor_id, tenant_id = build_client()
     role = PlatformRole(name="User", description="", level_rank=10)
@@ -416,8 +478,9 @@ def test_launch_access_rejects_existing_inactive_instance():
 
 
 @mock.patch("src.control_plane.app.api.routes.sync_control_plane_user_to_superset")
+@mock.patch("src.control_plane.app.api.routes.wait_for_superset_admin_login")
 @mock.patch("src.control_plane.app.api.routes.DockerProvisioner")
-def test_launch_access_provisions_missing_instance_before_issuing_login(mock_docker_provisioner_class, mock_sync):
+def test_launch_access_provisions_missing_instance_before_issuing_login(mock_docker_provisioner_class, mock_wait_for_admin_login, mock_sync):
     mock_provisioner = mock.Mock()
     mock_docker_provisioner_class.return_value = mock_provisioner
     mock_provisioner.provision.return_value = {
@@ -425,7 +488,7 @@ def test_launch_access_provisions_missing_instance_before_issuing_login(mock_doc
         "config_file": "mock_config",
         "metadata_db": "superset_tenant_a",
         "superset_secret_key": "secret",
-        "admin_password": "newadminpw",
+        "admin_password": "ProvidedAdmin123!",
         "url": "http://localhost:8089",
     }
     mock_sync.return_value = {
@@ -450,6 +513,7 @@ def test_launch_access_provisions_missing_instance_before_issuing_login(mock_doc
             "platform_role_id": role.id,
             "superset_username": "fresh.user",
             "superset_password": "FreshPass123!",
+            "superset_admin_password": "ProvidedAdmin123!",
         },
     )
 
@@ -458,9 +522,10 @@ def test_launch_access_provisions_missing_instance_before_issuing_login(mock_doc
     assert data["login_url"] == "http://localhost:8089/login/"
     instance = db.query(SupersetInstance).filter(SupersetInstance.tenant_id == tenant_id).one()
     assert instance.status == Status.active
-    mock_provisioner.provision.assert_called_once_with(tenant_slug="tenant-a", port=8089, redis_db=1)
+    assert instance.deployment_type == "docker"
+    mock_provisioner.provision.assert_called_once_with(tenant_slug="tenant-a", port=8089, redis_db=1, admin_password="ProvidedAdmin123!")
     _, kwargs = mock_sync.call_args
-    assert kwargs["admin_password"] == "newadminpw"
+    assert kwargs["admin_password"] == "ProvidedAdmin123!"
 
 
 @mock.patch("src.control_plane.app.api.routes.sync_control_plane_user_to_superset")
@@ -502,3 +567,132 @@ def test_launch_access_recovers_generated_docker_admin_secret(mock_sync, tmp_pat
     assert kwargs["admin_password"] == "recovered-admin-pw"
     secret = db.query(Secret).filter_by(target_type="superset_instance", target_id=str(instance.id), name="superset_admin_credentials").one()
     assert secret.tenant_id == tenant_id
+
+def test_delete_role_assignment_removes_assignment_and_audits():
+    client, db, actor_id, tenant_id = build_client()
+    user = User(email="analyst@example.local", display_name="Analyst")
+    role = PlatformRole(name="User", description="", level_rank=10)
+    db.add_all([user, role])
+    db.commit()
+    assignment = UserTenantRole(user_id=user.id, tenant_id=tenant_id, role_id=role.id, assigned_by=actor_id)
+    db.add(assignment)
+    db.commit()
+    assignment_id = assignment.id
+
+    response = client.delete(
+        f"/api/v1/role-assignments/{assignment_id}",
+        headers=auth_headers(actor_id),
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"id": assignment_id, "deleted": True}
+    assert db.get(UserTenantRole, assignment_id) is None
+
+
+@mock.patch("src.control_plane.app.api.routes.DockerProvisioner")
+def test_delete_instance_marks_deleted_removes_secrets_and_deprovisions(mock_docker_provisioner_class):
+    mock_provisioner = mock.Mock()
+    mock_docker_provisioner_class.return_value = mock_provisioner
+    client, db, actor_id, tenant_id = build_client()
+    instance = SupersetInstance(
+        tenant_id=tenant_id,
+        url="http://localhost:8089",
+        deployment_type="docker",
+        metadata_db_ref="superset_tenant_a",
+        status=Status.active,
+    )
+    db.add(instance)
+    db.commit()
+    secret = store_superset_admin_secret(
+        db,
+        instance=instance,
+        username="admin",
+        password="secret-password",
+        provider="db",
+        actor_user_id=actor_id,
+    )
+    secret_id = secret.id
+
+    response = client.delete(
+        f"/api/v1/instances/{instance.id}",
+        headers=auth_headers(actor_id),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "deleted"
+    db.refresh(instance)
+    assert instance.status == Status.deleted
+    assert db.get(Secret, secret_id) is None
+    mock_provisioner.deprovision.assert_called_once_with("tenant-a")
+
+
+def test_delete_tenant_requires_deleted_instances_first():
+    client, db, actor_id, tenant_id = build_client()
+    instance = SupersetInstance(
+        tenant_id=tenant_id,
+        url="http://localhost:8089",
+        status=Status.active,
+    )
+    db.add(instance)
+    db.commit()
+
+    blocked = client.delete(
+        f"/api/v1/tenants/{tenant_id}",
+        headers=auth_headers(actor_id),
+    )
+    assert blocked.status_code == 409
+
+    instance.status = Status.deleted
+    db.commit()
+    deleted = client.delete(
+        f"/api/v1/tenants/{tenant_id}",
+        headers=auth_headers(actor_id),
+    )
+    assert deleted.status_code == 200
+    assert deleted.json()["status"] == "deleted"
+    assert db.get(Tenant, tenant_id).status == Status.deleted
+
+def test_list_endpoints_hide_deleted_tenants_and_instances():
+    client, db, actor_id, tenant_id = build_client()
+    deleted_tenant = Tenant(name="Deleted", slug="deleted", status=Status.deleted)
+    live_instance = SupersetInstance(tenant_id=tenant_id, url="http://localhost:8089", status=Status.active)
+    deleted_instance = SupersetInstance(tenant_id=tenant_id, url="http://localhost:8090", status=Status.deleted)
+    db.add_all([deleted_tenant, live_instance, deleted_instance])
+    db.commit()
+
+    tenants = client.get("/api/v1/tenants", headers=auth_headers(actor_id))
+    assert tenants.status_code == 200
+    assert "deleted" not in {row["slug"] for row in tenants.json()}
+
+    instances = client.get("/api/v1/instances", headers=auth_headers(actor_id))
+    assert instances.status_code == 200
+    urls = {row["url"] for row in instances.json()}
+    assert "http://localhost:8089" in urls
+    assert "http://localhost:8090" not in urls
+
+def test_delete_tenant_releases_slug_for_reuse():
+    client, db, actor_id, tenant_id = build_client()
+    tenant = db.get(Tenant, tenant_id)
+    original_slug = tenant.slug
+    super_role = db.query(PlatformRole).filter_by(name="Super Admin").one()
+    admin_scope = Tenant(name="Admin Scope", slug="admin-scope")
+    db.add(admin_scope)
+    db.commit()
+    db.add(UserTenantRole(user_id=actor_id, tenant_id=admin_scope.id, role_id=super_role.id))
+    db.commit()
+
+    response = client.delete(
+        f"/api/v1/tenants/{tenant_id}",
+        headers=auth_headers(actor_id),
+    )
+    assert response.status_code == 200
+    assert response.json()["slug"].startswith(f"deleted-{tenant_id}-{original_slug}")
+
+    recreated = client.post(
+        "/api/v1/tenants",
+        headers=auth_headers(actor_id),
+        json={"name": "Tenant A Recreated", "slug": original_slug},
+    )
+    assert recreated.status_code == 201
+    assert recreated.json()["slug"] == original_slug
+

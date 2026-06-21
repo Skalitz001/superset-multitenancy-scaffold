@@ -110,6 +110,13 @@ class SupersetClient:
                 return user.get("id")
         return None
 
+    def find_user_id_by_email(self, access_token: str, email: str) -> int | None:
+        users = self.list_users(access_token).get("result", [])
+        for user in users:
+            if user.get("email") == email:
+                return user.get("id")
+        return None
+
     def create_role(self, access_token: str, csrf_token: str, role_name: str) -> dict[str, Any]:
         return self.authenticated_post(access_token, csrf_token, "/api/v1/security/roles/", {"name": role_name})
 
@@ -213,6 +220,31 @@ class SupersetClient:
         }
         return self.authenticated_post(access_token, csrf_token, "/api/v1/security/users/", payload)
 
+    def update_user(
+        self,
+        access_token: str,
+        csrf_token: str,
+        user_id: int,
+        *,
+        username: str,
+        first_name: str,
+        last_name: str,
+        email: str,
+        password: str,
+        role_ids: list[int],
+        active: bool = True,
+    ) -> dict[str, Any]:
+        payload = {
+            "username": username,
+            "first_name": first_name,
+            "last_name": last_name,
+            "email": email,
+            "password": password,
+            "roles": role_ids,
+            "active": active,
+        }
+        return self.authenticated_put(access_token, csrf_token, f"/api/v1/security/users/{user_id}", payload)
+
     def authenticated_get(self, access_token: str, path: str) -> dict[str, Any]:
         url = f"{self.base_url}{path}"
         headers = {"Authorization": f"Bearer {access_token}"}
@@ -225,6 +257,12 @@ class SupersetClient:
             raise SupersetClientError(str(exc)) from exc
 
     def authenticated_post(self, access_token: str, csrf_token: str, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._authenticated_write("post", access_token, csrf_token, path, payload)
+
+    def authenticated_put(self, access_token: str, csrf_token: str, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._authenticated_write("put", access_token, csrf_token, path, payload)
+
+    def _authenticated_write(self, method: str, access_token: str, csrf_token: str, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         url = f"{self.base_url}{path}"
         headers = {
             "Authorization": f"Bearer {access_token}",
@@ -232,9 +270,10 @@ class SupersetClient:
             "Content-Type": "application/json",
         }
         try:
-            response = httpx.post(url, headers=headers, json=payload, cookies=self._cookies, timeout=self.timeout)
+            request = httpx.post if method == "post" else httpx.put
+            response = request(url, headers=headers, json=payload, cookies=self._cookies, timeout=self.timeout)
             response.raise_for_status()
             return response.json()
         except httpx.HTTPError as exc:
-            log.warning("superset_authenticated_post_failed", extra={"base_url": self.base_url, "path": path, "error": str(exc)})
+            log.warning("superset_authenticated_write_failed", extra={"base_url": self.base_url, "path": path, "method": method, "error": str(exc)})
             raise SupersetClientError(str(exc)) from exc

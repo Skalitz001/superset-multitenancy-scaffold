@@ -1,3 +1,5 @@
+from typing import Any
+
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
@@ -30,6 +32,39 @@ def split_display_name(display_name: str) -> tuple[str, str]:
     if len(parts) == 1:
         return parts[0], ""
     return parts[0], parts[1]
+
+
+def _coerce_role_id(role: Any) -> int | None:
+    if isinstance(role, int):
+        return role
+    if isinstance(role, str):
+        return int(role) if role.isdigit() else None
+    if isinstance(role, dict):
+        for key in ("id", "pk", "value"):
+            value = role.get(key)
+            if isinstance(value, int):
+                return value
+            if isinstance(value, str) and value.isdigit():
+                return int(value)
+    return None
+
+
+def existing_superset_user_role_ids(client: SupersetClient, access_token: str, user_id: int) -> list[int]:
+    users = client.list_users(access_token).get("result", [])
+    for user in users:
+        if str(user.get("id")) != str(user_id):
+            continue
+        role_ids: list[int] = []
+        for role in user.get("roles") or user.get("role_ids") or []:
+            role_id = _coerce_role_id(role)
+            if role_id is None:
+                role_name = role.get("name") if isinstance(role, dict) else role if isinstance(role, str) else None
+                if role_name:
+                    role_id = client.find_role_id_by_name(access_token, role_name)
+            if role_id is not None:
+                role_ids.append(role_id)
+        return role_ids
+    return []
 
 
 def tenant_metadata_database_url(instance: SupersetInstance) -> str:
@@ -146,10 +181,25 @@ def sync_control_plane_user_to_superset(
     )
 
     username = superset_username or username_from_email(user.email)
+    first_name, last_name = split_display_name(user.display_name)
     existing_user_id = client.find_user_id_by_username(access_token, username)
+    if existing_user_id is None:
+        existing_user_id = client.find_user_id_by_email(access_token, user.email)
     if existing_user_id:
         if fail_if_user_exists:
             raise ValueError(f"Superset username already exists: {username}")
+        role_ids = list(dict.fromkeys([*existing_superset_user_role_ids(client, access_token, existing_user_id), role_id]))
+        client.update_user(
+            access_token,
+            csrf_token,
+            existing_user_id,
+            username=username,
+            first_name=first_name,
+            last_name=last_name,
+            email=user.email,
+            password=superset_password,
+            role_ids=role_ids,
+        )
         return {
             "superset_user_id": existing_user_id,
             "superset_role_id": role_id,
@@ -158,7 +208,6 @@ def sync_control_plane_user_to_superset(
             "created_role": created_role,
         }
 
-    first_name, last_name = split_display_name(user.display_name)
     created_user = client.create_user(
         access_token,
         csrf_token,

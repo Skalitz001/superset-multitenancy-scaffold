@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Superset Multitenancy Control Plane</title>
   <meta name="description" content="Manage tenants, users, and Superset instances from a single dashboard.">
-  <link rel="stylesheet" href="/static/admin/styles.css?v=20260619-launch">
+  <link rel="stylesheet" href="/static/admin/styles.css?v=20260622-launch-wait-instance-fix">
 </head>
 <body>
 
@@ -117,6 +117,25 @@
                   </div>
                 </div>
 
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="la_secret">Saved Admin Credentials</label>
+                    <select id="la_secret" name="superset_admin_secret_id"><option value="">Use password below or latest saved</option></select>
+                  </div>
+                  <div class="form-group">
+                    <label for="la_admin_user">Admin Username</label>
+                    <input id="la_admin_user" name="superset_admin_username" value="admin" placeholder="admin">
+                  </div>
+                  <div class="form-group">
+                    <label for="la_admin_pass">Initial/Admin Password</label>
+                    <input id="la_admin_pass" name="superset_admin_password" type="password" placeholder="Used for new instance or unsaved admin">
+                  </div>
+                </div>
+
+                <label class="check-row" for="la_force_new">
+                  <input id="la_force_new" name="force_new_instance" type="checkbox">
+                  <span>Provision a new Superset instance for this launch</span>
+                </label>
 
                 <div class="form-actions launch-actions">
                   <button type="submit" class="btn btn-primary">Create Login &amp; Launch Link</button>
@@ -794,6 +813,6 @@
     </main>
   </div>
 
-  <script src="/static/admin/app.js?v=20260619-launch"></script>
+  <script src="/static/admin/app.js?v=20260622-launch-wait-instance-fix"></script>
 </body>
 </html>

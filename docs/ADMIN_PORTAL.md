@@ -33,6 +33,15 @@ Both values are editable in the portal header and saved in browser local storage
 - Charts & Assets: list Superset databases/datasets/charts, register databases, create datasets, create charts, and open created charts in Superset Explore.
 - Superset Sync: sync users to Superset and copy tenant role permissions.
 
+
+## Launch Access behavior
+
+Launch Access is the primary operator workflow for giving a person Superset access. It now makes long-running backend work explicit in the result panel before the request is sent. While provisioning or syncing is running, the portal disables the form and shows that the backend is reserving resources, rendering Docker/Superset files, starting Superset, validating admin login, and creating or updating the Superset user.
+
+By default, Launch Access reuses the latest active Superset instance for the selected organization. To intentionally create another instance for an organization, check `Provision a new Superset instance for this launch` before submitting. That sends `force_new_instance=true` to the backend, which skips active-instance reuse and provisions a new Docker-backed instance with its own resource slug and metadata database.
+
+Generated user credentials are rendered immediately when the backend returns. The dashboard, instance list, and secret list refresh afterward; if that refresh fails, the one-time generated password remains visible in the result panel.
+
 ## Verified Local Workflow
 
 1. Open the portal at `http://localhost:8080/admin`.

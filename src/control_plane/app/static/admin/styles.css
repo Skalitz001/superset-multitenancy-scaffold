@@ -305,6 +305,11 @@ a:hover { text-decoration: underline; }
 }
 .btn-primary:hover { background: var(--brand-600); }
 
+.btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
 .btn-secondary {
   background: var(--surface);
   color: var(--text);
@@ -586,6 +591,48 @@ a:hover { text-decoration: underline; }
   font-size: 12px !important;
 }
 
+.result-progress, .result-error {
+  padding: 20px;
+}
+
+.result-progress h3, .result-error h3 {
+  font-size: 20px;
+  letter-spacing: 0;
+  margin: 8px 0 8px;
+}
+
+.result-progress p, .result-error p {
+  color: #cbd5e1;
+  font-size: 14px;
+}
+
+.launch-spinner {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.18);
+  border-top-color: var(--green-500);
+  animation: launchSpin 0.9s linear infinite;
+  margin-bottom: 16px;
+}
+
+.progress-steps {
+  display: grid;
+  gap: 8px;
+  margin: 18px 0 0;
+  padding-left: 20px;
+  color: #d1d5db;
+  font-size: 13px;
+}
+
+.result-error {
+  border-left: 4px solid var(--red-500);
+}
+
+@keyframes launchSpin {
+  to { transform: rotate(360deg); }
+}
+
 /* ─── Two-column grid ─────────────────────────────────── */
 .grid-2 {
   display: grid;
@@ -600,6 +647,22 @@ a:hover { text-decoration: underline; }
 }
 
 /* ─── Forms ───────────────────────────────────────────── */
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 2px 0 18px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.check-row input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--brand-500);
+}
+
 .form-drawer {
   overflow: hidden;
   max-height: 0;
@@ -831,6 +894,33 @@ tbody tr:hover {
   text-decoration: none;
 }
 .open-link:hover { text-decoration: underline; }
+
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.btn-danger-link {
+  border: none;
+  background: transparent;
+  color: var(--red-700);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 4px 0;
+}
+
+.btn-danger-link:hover {
+  text-decoration: underline;
+}
+
+.btn-danger-link:disabled {
+  color: var(--text-tertiary);
+  cursor: not-allowed;
+  text-decoration: none;
+}
 
 /* ─── Responsive ──────────────────────────────────────── */
 

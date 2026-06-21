@@ -165,6 +165,8 @@ def test_provision_renders_runtime_defaults_for_local_docker_stack(mock_run, mon
     assert '["/app/docker/docker-bootstrap.sh", "app"]' in compose_content
     assert 'DEV_MODE: "true"' in compose_content
     assert "REDIS_HOST" in compose_content
+    assert "superset fab create-admin --username admin" in compose_content
+    assert "superset fab reset-password --username admin --password mypassword" in compose_content
     assert "postgresql+psycopg2://superset:superset@superset-db-1:5432/superset_tenant_local" in config_content
     assert 'REDIS_HOST = os.environ.get("REDIS_HOST", "superset-redis-1")' in config_content
 
