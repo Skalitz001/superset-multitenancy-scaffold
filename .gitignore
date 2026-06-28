@@ -36,6 +36,7 @@ infra/docker/tenants/*
 docs/
 sessions/
 documentation_book.html
+documentation.html
 
 # Runtime directories
 logs/
