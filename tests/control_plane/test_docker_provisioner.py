@@ -6,7 +6,18 @@ from pathlib import Path
 from unittest import mock
 import pytest
 
+from src.control_plane.app.core.config import get_settings
 from src.control_plane.app.provisioning.docker_provisioner import DockerProvisioner
+
+@pytest.fixture(autouse=True)
+def configured_base_superset(monkeypatch, tmp_path):
+    compose_dir = tmp_path / "base-superset"
+    compose_dir.mkdir()
+    (compose_dir / "docker-compose.yml").write_text("services: {}")
+    monkeypatch.setenv("BASE_SUPERSET_COMPOSE_DIR", str(compose_dir))
+    get_settings.cache_clear()
+    yield compose_dir
+    get_settings.cache_clear()
 
 @pytest.fixture
 def temp_template_dir(tmp_path):
@@ -80,6 +91,17 @@ def test_create_database_if_not_exists_creates_db(mock_run):
     assert "CREATE DATABASE superset_tenant_a;" in second_call_args
 
 @mock.patch("subprocess.run")
+def test_ensure_base_services_running_starts_configured_shared_services(mock_run, configured_base_superset):
+    provisioner = DockerProvisioner()
+    provisioner.ensure_base_services_running()
+
+    args = mock_run.call_args[0][0]
+    assert args[:4] == ["docker", "compose", "-f", str(configured_base_superset / "docker-compose.yml")]
+    assert args[-4:] == ["up", "-d", "db", "redis"]
+    assert mock_run.call_args.kwargs["cwd"] == str(configured_base_superset)
+
+
+@mock.patch("subprocess.run")
 def test_provision_renders_and_runs_compose(mock_run, temp_template_dir):
     # Mock psql and docker compose runs
     mock_run.return_value = mock.Mock(stdout="1\n", returncode=0)
@@ -113,10 +135,13 @@ def test_provision_renders_and_runs_compose(mock_run, temp_template_dir):
     assert "REDIS_DB = 5" in config_content
     
     # Verify subprocess.run calls
-    # Call 1: psql check db existence
-    # Call 2: docker compose up -d
-    assert mock_run.call_count == 2
-    compose_up_args = mock_run.call_args_list[1][0][0]
+    # Call 1: base Superset db/redis startup
+    # Call 2: psql check db existence
+    # Call 3: tenant docker compose up -d
+    assert mock_run.call_count == 3
+    base_up_args = mock_run.call_args_list[0][0][0]
+    assert base_up_args[-4:] == ["up", "-d", "db", "redis"]
+    compose_up_args = mock_run.call_args_list[2][0][0]
     assert "docker" in compose_up_args
     assert "compose" in compose_up_args
     assert "-p" in compose_up_args
@@ -165,6 +190,8 @@ def test_provision_renders_runtime_defaults_for_local_docker_stack(mock_run, mon
     assert '["/app/docker/docker-bootstrap.sh", "app"]' in compose_content
     assert 'DEV_MODE: "true"' in compose_content
     assert "REDIS_HOST" in compose_content
+    assert "restart: always" not in compose_content
+    assert compose_content.count('restart: "no"') == 3
     assert "superset fab create-admin --username admin" in compose_content
     assert "superset fab reset-password --username admin --password mypassword" in compose_content
     assert "postgresql+psycopg2://superset:superset@superset-db-1:5432/superset_tenant_local" in config_content
@@ -207,8 +234,44 @@ def test_provision_can_use_unique_instance_slug_with_control_plane_tenant_slug(m
     assert 'CONTROL_PLANE_TENANT_SLUG: "tenant-a"' in compose_content
     assert "superset_tenant_a_12" in compose_content
 
-    compose_up_args = mock_run.call_args_list[1][0][0]
+    compose_up_args = mock_run.call_args_list[2][0][0]
     assert "superset-tenant-a-12" in compose_up_args
+
+@mock.patch("subprocess.run")
+def test_start_runs_compose_up_for_existing_stack(mock_run, temp_template_dir):
+    tenant_dir = temp_template_dir / "tenants" / "test-tenant"
+    tenant_dir.mkdir(parents=True, exist_ok=True)
+    (tenant_dir / "docker-compose.yml").write_text("version: '3.8'")
+
+    mock_run.return_value = mock.Mock(stdout="", returncode=0)
+
+    provisioner = DockerProvisioner(template_dir=temp_template_dir)
+    provisioner.start("test-tenant")
+
+    compose_args = mock_run.call_args[0][0]
+    assert compose_args[:2] == ["docker", "compose"]
+    assert "superset-test-tenant" in compose_args
+    assert compose_args[-4:] == ["up", "-d", "superset-test-tenant", "superset-test-tenant-worker"]
+    assert mock_run.call_args.kwargs["cwd"] == str(tenant_dir)
+
+
+@mock.patch("subprocess.run")
+def test_stop_runs_compose_stop_for_existing_stack(mock_run, temp_template_dir):
+    tenant_dir = temp_template_dir / "tenants" / "test-tenant"
+    tenant_dir.mkdir(parents=True, exist_ok=True)
+    (tenant_dir / "docker-compose.yml").write_text("version: '3.8'")
+
+    mock_run.return_value = mock.Mock(stdout="", returncode=0)
+
+    provisioner = DockerProvisioner(template_dir=temp_template_dir)
+    provisioner.stop("test-tenant")
+
+    compose_args = mock_run.call_args[0][0]
+    assert compose_args[:2] == ["docker", "compose"]
+    assert "superset-test-tenant" in compose_args
+    assert compose_args[-3:] == ["stop", "superset-test-tenant", "superset-test-tenant-worker"]
+    assert mock_run.call_args.kwargs["cwd"] == str(tenant_dir)
+
 
 @mock.patch("subprocess.run")
 def test_deprovision_runs_compose_down_and_cleans_up(mock_run, temp_template_dir):
@@ -233,6 +296,28 @@ def test_deprovision_runs_compose_down_and_cleans_up(mock_run, temp_template_dir
     
     # Verify directory is deleted
     assert not tenant_dir.exists()
+
+@mock.patch("subprocess.run")
+def test_deprovision_without_compose_removes_labeled_project_resources(mock_run, temp_template_dir):
+    mock_run.side_effect = [
+        mock.Mock(stdout="container-a\ncontainer-b\n", returncode=0),
+        mock.Mock(stdout="", returncode=0),
+        mock.Mock(stdout="volume-a\n", returncode=0),
+        mock.Mock(stdout="", returncode=0),
+    ]
+
+    provisioner = DockerProvisioner(template_dir=temp_template_dir)
+    provisioner.deprovision("missing-tenant")
+
+    list_containers_args = mock_run.call_args_list[0][0][0]
+    remove_containers_args = mock_run.call_args_list[1][0][0]
+    list_volumes_args = mock_run.call_args_list[2][0][0]
+    remove_volumes_args = mock_run.call_args_list[3][0][0]
+    assert list_containers_args == ["docker", "ps", "-aq", "--filter", "label=com.docker.compose.project=superset-missing-tenant"]
+    assert remove_containers_args == ["docker", "rm", "-f", "container-a", "container-b"]
+    assert list_volumes_args == ["docker", "volume", "ls", "-q", "--filter", "label=com.docker.compose.project=superset-missing-tenant"]
+    assert remove_volumes_args == ["docker", "volume", "rm", "volume-a"]
+
 
 @mock.patch("subprocess.run")
 def test_get_containers_status_json_list(mock_run, temp_template_dir):

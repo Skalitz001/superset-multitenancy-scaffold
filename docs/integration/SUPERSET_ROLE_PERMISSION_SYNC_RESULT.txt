@@ -1,1 +1,0 @@
-{"instance_id":1,"source_role_name":"Alpha","target_role_name":"TenantAManager","source_permission_count":133,"target_permission_count_before":0,"target_permission_count_after":133,"inserted_permission_count":133}

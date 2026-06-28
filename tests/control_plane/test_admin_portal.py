@@ -17,13 +17,13 @@ def test_admin_portal_serves_static_shell():
     assert "Admin connection" not in response.text
 
 
-def test_admin_portal_uses_launch_wait_instance_asset_version():
+def test_admin_portal_uses_base_autostart_cleanup_asset_version():
     client = TestClient(app)
     response = client.get("/admin")
 
     assert response.status_code == 200
-    assert "/static/admin/app.js?v=20260622-launch-wait-instance-fix" in response.text
-    assert "/static/admin/styles.css?v=20260622-launch-wait-instance-fix" in response.text
+    assert "/static/admin/app.js?v=20260628-base-autostart-cleanup" in response.text
+    assert "/static/admin/styles.css?v=20260628-base-autostart-cleanup" in response.text
 
 
 def test_launch_access_frontend_preserves_generated_credentials_during_refresh():
@@ -40,4 +40,13 @@ def test_launch_access_frontend_preserves_generated_credentials_during_refresh()
     assert submit_block.index("renderLaunchResult(result);") < submit_block.index("await refreshAfterLaunch(result);")
     assert "toast(`Dashboard refresh failed: ${error.message}`, \"error\");" in submit_block
     assert "renderLaunchResult(result);" in refresh_block
+
+
+def test_instance_open_frontend_activates_before_opening():
+    app_js = (Path(__file__).resolve().parents[2] / "src/control_plane/app/static/admin/app.js").read_text()
+
+    assert "data-open-instance" in app_js
+    assert "openInstanceFromTable" in app_js
+    assert "api(`/instances/${instanceId}/lifecycle`" in app_js
+    assert "JSON.stringify({ status: \"active\" })" in app_js
 

@@ -3,6 +3,7 @@ import logging
 import os
 import secrets
 import shlex
+import shutil
 import subprocess
 from pathlib import Path
 from jinja2 import Environment, FileSystemLoader
@@ -26,6 +27,56 @@ class DockerProvisioner:
 
         self.settings = get_settings()
         self.jinja_env = Environment(loader=FileSystemLoader(str(self.template_dir)))
+
+    def _base_superset_services(self) -> list[str]:
+        raw_services = self.settings.base_superset_services.replace(",", " ")
+        return [service for service in raw_services.split() if service]
+
+    def ensure_base_services_running(self) -> None:
+        """Start the shared base Superset services required by tenant stacks."""
+        if not self.settings.base_superset_auto_start:
+            return
+
+        services = self._base_superset_services()
+        if not services:
+            return
+
+        compose_dir = Path(self.settings.base_superset_compose_dir).expanduser()
+        compose_file = compose_dir / self.settings.base_superset_compose_file
+        if not compose_file.exists():
+            raise RuntimeError(f"Base Superset compose file not found: {compose_file}")
+
+        cmd = ["docker", "compose", "-f", str(compose_file), "up", "-d", *services]
+        log.info(f"Ensuring base Superset shared services are running: {' '.join(cmd)}")
+        try:
+            subprocess.run(cmd, capture_output=True, text=True, check=True, cwd=str(compose_dir))
+        except subprocess.CalledProcessError as exc:
+            detail = exc.stderr.strip() if exc.stderr else str(exc)
+            log.error(f"Base Superset shared service startup failed: {detail}")
+            raise RuntimeError(f"Base Superset shared service startup failed: {detail}") from exc
+
+    def _tenant_dir_and_compose_file(self, tenant_slug: str) -> tuple[Path, Path]:
+        tenant_dir = self.template_dir / "tenants" / tenant_slug
+        return tenant_dir, tenant_dir / "docker-compose.yml"
+
+    def _run_compose(self, tenant_slug: str, compose_args: list[str], error_context: str) -> None:
+        tenant_dir, compose_file = self._tenant_dir_and_compose_file(tenant_slug)
+        if not compose_file.exists():
+            raise RuntimeError(f"Compose file '{compose_file}' not found for tenant '{tenant_slug}'")
+
+        cmd = [
+            "docker", "compose",
+            "-p", f"superset-{tenant_slug}",
+            "-f", str(compose_file),
+            *compose_args,
+        ]
+        log.info(f"Running docker compose command: {' '.join(cmd)}")
+        try:
+            subprocess.run(cmd, capture_output=True, text=True, check=True, cwd=str(tenant_dir))
+        except subprocess.CalledProcessError as exc:
+            detail = exc.stderr.strip() if exc.stderr else str(exc)
+            log.error(f"{error_context}: {detail}")
+            raise RuntimeError(f"{error_context}: {detail}") from exc
 
     def _get_safe_db_name(self, tenant_slug: str) -> str:
         """Sanitizes the database name to prevent SQL injection.
@@ -110,6 +161,7 @@ class DockerProvisioner:
         """Provision tenant database, render configuration files, and start docker compose stack."""
         resource_slug = instance_slug or tenant_slug
         log.info(f"Provisioning tenant '{tenant_slug}' as resource '{resource_slug}' on port {port}, redis db {redis_db}")
+        self.ensure_base_services_running()
         
         # 1. Create database in shared postgres
         db_name = self._get_safe_db_name(resource_slug)
@@ -162,18 +214,7 @@ class DockerProvisioner:
         config_path.write_text(config_content)
 
         # 3. Spin up docker compose stack
-        cmd = [
-            "docker", "compose",
-            "-p", f"superset-{resource_slug}",
-            "-f", str(compose_path),
-            "up", "-d"
-        ]
-        log.info(f"Running docker compose command: {' '.join(cmd)}")
-        try:
-            subprocess.run(cmd, capture_output=True, text=True, check=True, cwd=str(tenant_dir))
-        except subprocess.CalledProcessError as exc:
-            log.error(f"Docker Compose up failed: {exc.stderr.strip() if exc.stderr else str(exc)}")
-            raise RuntimeError(f"Docker Compose up failed: {exc.stderr.strip() if exc.stderr else str(exc)}")
+        self._run_compose(resource_slug, ["up", "-d"], "Docker Compose up failed")
 
         return {
             "compose_file": str(compose_path),
@@ -185,17 +226,35 @@ class DockerProvisioner:
             "url": f"http://localhost:{port}"
         }
 
+    def start(self, tenant_slug: str) -> None:
+        """Start an existing tenant stack without changing its persisted volumes."""
+        self.ensure_base_services_running()
+        services = [f"superset-{tenant_slug}", f"superset-{tenant_slug}-worker"]
+        self._run_compose(
+            tenant_slug,
+            ["up", "-d", *services],
+            f"Docker Compose start failed for tenant '{tenant_slug}'",
+        )
+
+    def stop(self, tenant_slug: str) -> None:
+        """Stop an existing tenant stack while keeping rendered files and volumes."""
+        services = [f"superset-{tenant_slug}", f"superset-{tenant_slug}-worker"]
+        self._run_compose(
+            tenant_slug,
+            ["stop", *services],
+            f"Docker Compose stop failed for tenant '{tenant_slug}'",
+        )
+
     def deprovision(self, tenant_slug: str) -> None:
         """Stop and tear down the docker compose stack for the tenant, and clean up rendered files."""
-        tenant_dir = self.template_dir / "tenants" / tenant_slug
-        compose_file = tenant_dir / "docker-compose.yml"
+        tenant_dir, compose_file = self._tenant_dir_and_compose_file(tenant_slug)
 
         if compose_file.exists():
             cmd = [
                 "docker", "compose",
                 "-p", f"superset-{tenant_slug}",
                 "-f", str(compose_file),
-                "down", "-v"
+                "down", "--remove-orphans", "-v"
             ]
             log.info(f"Deprovisioning tenant '{tenant_slug}': {' '.join(cmd)}")
             try:
@@ -205,15 +264,43 @@ class DockerProvisioner:
                 raise RuntimeError(f"Docker Compose down failed: {exc.stderr.strip() if exc.stderr else str(exc)}")
         else:
             log.warning(f"Compose file '{compose_file}' not found for tenant '{tenant_slug}' during deprovisioning.")
+            self._remove_labeled_project_resources(tenant_slug)
 
         # Clean up files and directory
         if tenant_dir.exists():
             log.info(f"Cleaning up tenant configuration directory: {tenant_dir}")
             try:
-                import shutil
                 shutil.rmtree(tenant_dir)
             except Exception as e:
                 log.error(f"Failed to delete directory {tenant_dir}: {e}")
+
+    def _remove_labeled_project_resources(self, tenant_slug: str) -> None:
+        project = f"superset-{tenant_slug}"
+        label_filter = f"label=com.docker.compose.project={project}"
+
+        def docker_lines(cmd: list[str], context: str) -> list[str]:
+            try:
+                result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+            except subprocess.CalledProcessError as exc:
+                detail = exc.stderr.strip() if exc.stderr else str(exc)
+                raise RuntimeError(f"{context}: {detail}") from exc
+            return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+        containers = docker_lines(["docker", "ps", "-aq", "--filter", label_filter], f"Failed to list containers for project '{project}'")
+        if containers:
+            try:
+                subprocess.run(["docker", "rm", "-f", *containers], capture_output=True, text=True, check=True)
+            except subprocess.CalledProcessError as exc:
+                detail = exc.stderr.strip() if exc.stderr else str(exc)
+                raise RuntimeError(f"Failed to remove containers for project '{project}': {detail}") from exc
+
+        volumes = docker_lines(["docker", "volume", "ls", "-q", "--filter", label_filter], f"Failed to list volumes for project '{project}'")
+        if volumes:
+            try:
+                subprocess.run(["docker", "volume", "rm", *volumes], capture_output=True, text=True, check=True)
+            except subprocess.CalledProcessError as exc:
+                detail = exc.stderr.strip() if exc.stderr else str(exc)
+                raise RuntimeError(f"Failed to remove volumes for project '{project}': {detail}") from exc
 
     def get_containers_status(self, tenant_slug: str) -> dict:
         """Query the running and health status of the tenant compose containers.

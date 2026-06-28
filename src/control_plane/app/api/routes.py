@@ -84,6 +84,20 @@ def _released_deleted_tenant_slug(db: Session, tenant: Tenant) -> str:
     return candidate
 
 
+def _deprovision_instance_resources(instance: SupersetInstance, tenant: Tenant) -> str:
+    resource_slug = _resource_slug_from_metadata_ref(instance, tenant)
+    if instance.deployment_type == "docker":
+        DockerProvisioner().deprovision(resource_slug)
+    return resource_slug
+
+
+def _delete_instance_secrets(db: Session, instance: SupersetInstance) -> int:
+    return db.query(Secret).filter(
+        Secret.target_type == "superset_instance",
+        Secret.target_id == str(instance.id),
+    ).delete(synchronize_session=False)
+
+
 @router.get("/health")
 def health():
     return {"status": "ok"}
@@ -209,18 +223,13 @@ def delete_instance(instance_id: int, db: Session = Depends(get_db), actor: Acto
         raise HTTPException(status_code=404, detail="Tenant not found")
 
     previous_status = instance.status.value if isinstance(instance.status, Status) else str(instance.status)
-    resource_slug = _resource_slug_from_metadata_ref(instance, tenant)
-    if instance.deployment_type == "docker":
-        try:
-            DockerProvisioner().deprovision(resource_slug)
-        except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"Failed to stop instance containers: {exc}") from exc
+    try:
+        resource_slug = _deprovision_instance_resources(instance, tenant)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to stop instance containers: {exc}") from exc
 
     instance.status = Status.deleted
-    db.query(Secret).filter(
-        Secret.target_type == "superset_instance",
-        Secret.target_id == str(instance.id),
-    ).delete(synchronize_session=False)
+    removed_secrets = _delete_instance_secrets(db, instance)
     db.commit()
     db.refresh(instance)
     record_audit_event(
@@ -230,7 +239,7 @@ def delete_instance(instance_id: int, db: Session = Depends(get_db), actor: Acto
         target_id=instance.id,
         actor_user_id=actor.user_id,
         tenant_id=instance.tenant_id,
-        payload={"url": instance.url, "previous_status": previous_status, "instance_slug": resource_slug},
+        payload={"url": instance.url, "previous_status": previous_status, "instance_slug": resource_slug, "removed_secrets": removed_secrets},
     )
     return instance
 
@@ -292,9 +301,44 @@ def update_instance_lifecycle(
         allowed = [status.value for status in Status]
         raise HTTPException(status_code=422, detail={"message": "Invalid lifecycle status", "allowed": allowed}) from exc
     previous_status = instance.status.value if isinstance(instance.status, Status) else str(instance.status)
+    docker_action = None
+    resource_slug = None
+    removed_secrets = 0
+    if instance.deployment_type == "docker" and next_status in {Status.active, Status.suspended, Status.disabled, Status.deleted}:
+        tenant = db.get(Tenant, instance.tenant_id)
+        if not tenant:
+            raise HTTPException(status_code=404, detail="Tenant not found")
+        resource_slug = _resource_slug_from_metadata_ref(instance, tenant)
+        provisioner = DockerProvisioner()
+        try:
+            if next_status == Status.active:
+                provisioner.start(resource_slug)
+                docker_action = "started"
+            elif next_status == Status.deleted:
+                provisioner.deprovision(resource_slug)
+                docker_action = "deprovisioned"
+            else:
+                provisioner.stop(resource_slug)
+                docker_action = "stopped"
+        except Exception as exc:
+            if next_status == Status.active:
+                verb = "start"
+            elif next_status == Status.deleted:
+                verb = "deprovision"
+            else:
+                verb = "stop"
+            raise HTTPException(status_code=500, detail=f"Failed to {verb} Docker stack: {exc}") from exc
+
     instance.status = next_status
+    if next_status == Status.deleted:
+        removed_secrets = _delete_instance_secrets(db, instance)
     db.commit()
     db.refresh(instance)
+    audit_payload = {"previous_status": previous_status, "next_status": next_status.value}
+    if docker_action:
+        audit_payload.update({"docker_action": docker_action, "instance_slug": resource_slug})
+    if removed_secrets:
+        audit_payload["removed_secrets"] = removed_secrets
     record_audit_event(
         db,
         action="instance.lifecycle_updated",
@@ -302,7 +346,7 @@ def update_instance_lifecycle(
         target_id=instance.id,
         actor_user_id=actor.user_id,
         tenant_id=instance.tenant_id,
-        payload={"previous_status": previous_status, "next_status": next_status.value},
+        payload=audit_payload,
     )
     return instance
 
@@ -670,7 +714,8 @@ def ensure_saved_docker_admin_secret(db: Session, instance: SupersetInstance, ac
     tenant = db.get(Tenant, instance.tenant_id)
     if not tenant:
         return
-    compose_path = DockerProvisioner().template_dir / "tenants" / tenant.slug / "docker-compose.yml"
+    resource_slug = _resource_slug_from_metadata_ref(instance, tenant)
+    compose_path = DockerProvisioner().template_dir / "tenants" / resource_slug / "docker-compose.yml"
     if not compose_path.exists():
         return
     match = re.search(r"--password ([^ )]+)", compose_path.read_text())
@@ -970,6 +1015,12 @@ def launch_superset_access(
             instance.status = Status.suspended
             db.commit()
             raise HTTPException(status_code=500, detail=f"Failed to provision Superset instance: {exc}") from exc
+    elif instance.deployment_type == "docker":
+        resource_slug = _resource_slug_from_metadata_ref(instance, tenant)
+        try:
+            DockerProvisioner().start(resource_slug)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Failed to start Superset instance: {exc}") from exc
 
     ensure_saved_docker_admin_secret(db, instance, actor.user_id)
 

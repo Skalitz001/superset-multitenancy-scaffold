@@ -7,6 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from src.control_plane.app.api.routes import router
 from src.control_plane.app.core.config import get_settings
 from src.control_plane.app.core.logging import configure_logging
+from src.control_plane.app.provisioning.docker_provisioner import DockerProvisioner
 
 configure_logging()
 settings = get_settings()
@@ -27,3 +28,8 @@ def admin_portal():
 @app.on_event("startup")
 def startup_event():
     log.info("control_plane_started", extra={"env": settings.app_env})
+    if settings.base_superset_auto_start:
+        try:
+            DockerProvisioner().ensure_base_services_running()
+        except Exception as exc:
+            log.warning("base_superset_auto_start_failed: %s", exc)

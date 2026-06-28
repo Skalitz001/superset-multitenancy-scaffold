@@ -102,7 +102,7 @@ services:
       timeout: 5s
       retries: 5
       start_period: 30s
-    restart: always
+    restart: "no"
 
   superset-{{ slug }}-worker:
     image: "{{ superset_image }}"
@@ -137,7 +137,7 @@ services:
         condition: service_completed_successfully
     healthcheck:
       disable: true
-    restart: always
+    restart: "no"
 
 volumes:
   superset-{{ slug }}-home:

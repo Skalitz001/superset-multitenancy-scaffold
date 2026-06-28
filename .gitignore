@@ -32,3 +32,11 @@ config/superset/*
 # Generated tenant Docker Compose/Superset configs
 infra/docker/tenants/*
 !infra/docker/tenants/.gitkeep
+
+# Generated documentation and session archives
+docs/
+sessions/
+documentation_book.html
+
+# Runtime directories
+logs/

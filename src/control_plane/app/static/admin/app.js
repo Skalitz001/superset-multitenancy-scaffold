@@ -57,6 +57,12 @@ function deleteButton(type, id, label, disabled = false) {
   return `<button class="btn-danger-link" type="button" data-delete-type="${safe(type)}" data-delete-id="${safe(id)}" data-delete-label="${safe(label)}" title="${safe(title)}" ${disabled ? "disabled" : ""}>Delete</button>`;
 }
 
+function openInstanceButton(instance) {
+  const disabled = instance.status === "deleted";
+  const title = disabled ? "Instance is deleted" : "Start and open Superset";
+  return `<button class="open-link" type="button" data-open-instance="${safe(instance.id)}" data-open-url="${safe(instance.url)}" title="${safe(title)}" ${disabled ? "disabled" : ""}>Open ↗</button>`;
+}
+
 function payloadFromForm(form) {
   const data = new FormData(form);
   const payload = {};
@@ -173,7 +179,7 @@ async function loadInstances() {
     { label: "URL", key: "url" },
     { label: "Type", key: "deployment_type" },
     { label: "Status", render: (r) => badge(r.status) },
-    { label: "", render: (r) => `<div class="row-actions"><a class="open-link" href="${safe(r.url)}" target="_blank" rel="noreferrer">Open ↗</a>${deleteButton("instance", r.id, instanceLabel(r), r.status === "deleted")}</div>` },
+    { label: "", render: (r) => `<div class="row-actions">${openInstanceButton(r)}${deleteButton("instance", r.id, instanceLabel(r), r.status === "deleted")}</div>` },
   ]);
 
   if (state.instances[0]) await loadHealth(state.instances[0].id);
@@ -443,8 +449,41 @@ async function confirmAndDelete(type, id, label) {
   });
 }
 
+async function openInstanceFromTable(button) {
+  const instanceId = button.dataset.openInstance;
+  const url = button.dataset.openUrl;
+  if (!instanceId || !url || button.disabled) return;
+  const opened = window.open("about:blank", "_blank");
+  if (opened) opened.opener = null;
+  button.disabled = true;
+  try {
+    toast("Starting instance…", "info");
+    await api(`/instances/${instanceId}/lifecycle`, { method: "POST", body: JSON.stringify({ status: "active" }) });
+    await loadInstances();
+    if (opened) {
+      opened.location.href = url;
+    } else {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+    toast("Instance started — opening Superset", "ok");
+  } catch (error) {
+    if (opened) opened.close();
+    console.error(error);
+    toast(`Open failed: ${error.message}`, "error");
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function wireTableActions() {
   document.addEventListener("click", (event) => {
+    const openButton = event.target.closest("[data-open-instance]");
+    if (openButton) {
+      event.preventDefault();
+      openInstanceFromTable(openButton);
+      return;
+    }
+
     const button = event.target.closest("[data-delete-type]");
     if (!button || button.disabled) return;
     confirmAndDelete(button.dataset.deleteType, button.dataset.deleteId, button.dataset.deleteLabel);
