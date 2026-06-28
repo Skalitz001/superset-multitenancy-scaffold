@@ -91,7 +91,7 @@ superset-redis-1</code></pre>
 make test</code></pre>
 
   <h2>Local Configuration</h2>
-  <p>The default base-service autostart settings are in <code>.env.example</code>:</p>
+  <p>Default base-service autostart values live in <code>src/control_plane/app/core/config.py</code>. To override them locally, create a private <code>.env</code> file that is ignored by Git:</p>
   <pre><code>BASE_SUPERSET_AUTO_START=true
 BASE_SUPERSET_COMPOSE_DIR=/home/desktop/superset
 BASE_SUPERSET_COMPOSE_FILE=docker-compose.yml

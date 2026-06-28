@@ -5,7 +5,6 @@ __pycache__/
 venv/
 .env
 .env.*
-!.env.example
 .pytest_cache/
 .coverage
 htmlcov/
