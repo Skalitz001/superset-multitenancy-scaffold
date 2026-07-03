@@ -19,16 +19,42 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-SECRET_KEY = os.environ.get("SUPERSET_SECRET_KEY", "{{ secret }}")
-GUEST_TOKEN_JWT_SECRET = os.environ.get("SUPERSET_GUEST_TOKEN_JWT_SECRET", "{{ guest_secret }}")
-GUEST_TOKEN_JWT_EXP_SECONDS = 300
+APP_ENV = os.environ.get("SUPERSET_APP_ENV", os.environ.get("APP_ENV", "development")).lower()
+IS_PRODUCTION = APP_ENV in {"prod", "production"}
+DEV_SECRET_VALUES = {"", "admin", "changeme", "thisISaSECRET_1234", "dev-secret-encryption-key-change-me"}
 
-# Metadata database URI connecting to shared DB via host mapping
+
+def _bool_env(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.lower() in {"1", "true", "yes", "on"}
+
+
+def _required_secret(env_name: str, rendered_default: str, label: str) -> str:
+    value = os.environ.get(env_name, rendered_default)
+    if IS_PRODUCTION and (value in DEV_SECRET_VALUES or len(value) < 32):
+        raise RuntimeError(f"{label} must be provided as a strong secret in production")
+    return value
+
+
+SECRET_KEY = _required_secret("SUPERSET_SECRET_KEY", "{{ secret }}", "SUPERSET_SECRET_KEY")
+GUEST_TOKEN_JWT_SECRET = _required_secret(
+    "SUPERSET_GUEST_TOKEN_JWT_SECRET",
+    "{{ guest_secret }}",
+    "SUPERSET_GUEST_TOKEN_JWT_SECRET",
+)
+GUEST_TOKEN_JWT_EXP_SECONDS = int(os.environ.get("GUEST_TOKEN_JWT_EXP_SECONDS", "300"))
+
 SQLALCHEMY_DATABASE_URI = os.environ.get("SUPERSET_METADATA_DATABASE_URI", "{{ db_uri }}")
+if IS_PRODUCTION and any(marker in SQLALCHEMY_DATABASE_URI for marker in ("localhost", "host.docker.internal")):
+    raise RuntimeError("SUPERSET_METADATA_DATABASE_URI must not target localhost in production")
 
 SUPERSET_WEBSERVER_PORT = 8088
+SUPERSET_LOAD_EXAMPLES = False
+FLASK_DEBUG = False
+ENABLE_PROXY_FIX = _bool_env("ENABLE_PROXY_FIX", False)
 
-# Cache isolation via dedicated Redis database IDs
 REDIS_HOST = os.environ.get("REDIS_HOST", "{{ r_host }}")
 REDIS_PORT = os.environ.get("REDIS_PORT", "{{ r_port }}")
 REDIS_DB = int(os.environ.get("REDIS_DB", "{{ r_db }}"))
@@ -66,6 +92,7 @@ EXPLORE_FORM_DATA_CACHE_CONFIG = {
     "CACHE_REDIS_DB": REDIS_DB,
 }
 
+
 class CeleryConfig:
     broker_url = f"redis://{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}"
     imports = (
@@ -78,6 +105,7 @@ class CeleryConfig:
     worker_prefetch_multiplier = 1
     task_acks_late = True
 
+
 CELERY_CONFIG = CeleryConfig
 
 FEATURE_FLAGS = {
@@ -85,23 +113,30 @@ FEATURE_FLAGS = {
     "DASHBOARD_RBAC": True,
 }
 
-# Disable Talisman for embedding capability inside Control Plane UI
-TALISMAN_ENABLED = False
+_dev_frame_ancestors = [
+    "'self'",
+    "http://localhost:8080",
+    "http://localhost:5173",
+]
+_prod_frame_ancestors = [item.strip() for item in os.environ.get("SUPERSET_FRAME_ANCESTORS", "'self'").split(",") if item.strip()]
+_frame_ancestors = _prod_frame_ancestors if IS_PRODUCTION else _dev_frame_ancestors
+
+TALISMAN_ENABLED = _bool_env("TALISMAN_ENABLED", IS_PRODUCTION)
 TALISMAN_CONFIG = {
     "content_security_policy": {
-        "frame-ancestors": [
-            "'self'",
-            "http://localhost:8080",  # Control plane UI
-            "http://localhost:5173",  # Local development frontend
-        ],
-    }
+        "default-src": ["'self'"],
+        "frame-ancestors": _frame_ancestors,
+    },
+    "force_https": IS_PRODUCTION,
+    "session_cookie_secure": IS_PRODUCTION,
+    "session_cookie_http_only": True,
 }
 
 SESSION_COOKIE_HTTPONLY = True
-SESSION_COOKIE_SECURE = False  # Set True in production with SSL
-SESSION_COOKIE_SAMESITE = "Lax"
+SESSION_COOKIE_SECURE = _bool_env("SESSION_COOKIE_SECURE", IS_PRODUCTION)
+SESSION_COOKIE_SAMESITE = os.environ.get("SESSION_COOKIE_SAMESITE", "Lax")
+SESSION_COOKIE_NAME = os.environ.get("SESSION_COOKIE_NAME", "superset_session_{{ slug_under }}")
 
-# Control-plane Security integration hook
 ENABLE_CONTROL_PLANE_SECURITY_MANAGER = os.environ.get("ENABLE_CONTROL_PLANE_SECURITY_MANAGER", "true").lower() in {"1", "true", "yes", "on"}
 
 if ENABLE_CONTROL_PLANE_SECURITY_MANAGER:
@@ -110,14 +145,14 @@ if ENABLE_CONTROL_PLANE_SECURITY_MANAGER:
         CUSTOM_SECURITY_MANAGER = ControlPlaneSecurityManager
         AUTH_ROLES_MAPPING = role_mapping_from_context()
         AUTH_ROLES_SYNC_AT_LOGIN = os.environ.get("CONTROL_PLANE_SYNC_ROLES_ON_LOGIN", "true").lower() in {"1", "true", "yes", "on"}
-        
+
         try:
             _context = load_control_plane_security_context()
             if _context and "feature_flags" in _context:
                 FEATURE_FLAGS.update(_context["feature_flags"])
         except Exception as e:
             logger.warning(f"Could not load control plane context: {e}")
-            
+
         logger.info("Control plane integration initialized successfully for tenant: {{ slug }}")
     except ImportError:
         logger.warning("control_plane_security module not found, custom security manager disabled.")

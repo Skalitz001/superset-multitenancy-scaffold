@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import os
 import shutil
@@ -361,3 +362,61 @@ def test_get_containers_status_multiline_json(mock_run, temp_template_dir):
     assert status_info["status"] == "provisioning"
     assert "superset-test-tenant" in status_info["containers"]
     assert status_info["containers"]["superset-test-tenant"]["health"] == "starting"
+
+
+def _load_rendered_superset_config(path: Path, module_name: str):
+    spec = importlib.util.spec_from_file_location(module_name, path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_rendered_superset_config_rejects_weak_production_secrets(monkeypatch, tmp_path):
+    from jinja2 import Environment, FileSystemLoader
+
+    env = Environment(loader=FileSystemLoader("infra/docker"), autoescape=False)
+    rendered = env.get_template("tenant_superset_config.py.j2").render(
+        tenant_slug="tenant-prod",
+        secret_key="short",
+        guest_token_secret="short",
+        metadata_db="superset_tenant_prod",
+    )
+    config_path = tmp_path / "superset_config.py"
+    config_path.write_text(rendered)
+
+    monkeypatch.setenv("SUPERSET_APP_ENV", "production")
+    monkeypatch.delenv("SUPERSET_SECRET_KEY", raising=False)
+    monkeypatch.delenv("SUPERSET_GUEST_TOKEN_JWT_SECRET", raising=False)
+
+    with pytest.raises(RuntimeError, match="SUPERSET_SECRET_KEY"):
+        _load_rendered_superset_config(config_path, "weak_superset_config")
+
+
+def test_rendered_superset_config_enables_production_security(monkeypatch, tmp_path):
+    from jinja2 import Environment, FileSystemLoader
+
+    env = Environment(loader=FileSystemLoader("infra/docker"), autoescape=False)
+    rendered = env.get_template("tenant_superset_config.py.j2").render(
+        tenant_slug="tenant-prod",
+        secret_key="rendered-development-secret-value-0001",
+        guest_token_secret="rendered-development-guest-secret-0001",
+        metadata_db="superset_tenant_prod",
+    )
+    config_path = tmp_path / "superset_config.py"
+    config_path.write_text(rendered)
+
+    monkeypatch.setenv("SUPERSET_APP_ENV", "production")
+    monkeypatch.setenv("SUPERSET_SECRET_KEY", "prod-secret-key-value-that-is-long-enough")
+    monkeypatch.setenv("SUPERSET_GUEST_TOKEN_JWT_SECRET", "prod-guest-token-secret-value-long-enough")
+    monkeypatch.setenv("SUPERSET_METADATA_DATABASE_URI", "postgresql+psycopg2://superset:strong@metadata-db:5432/superset_tenant_prod")
+    monkeypatch.setenv("SUPERSET_FRAME_ANCESTORS", "'self',https://control.example")
+
+    module = _load_rendered_superset_config(config_path, "prod_superset_config")
+
+    assert module.TALISMAN_ENABLED is True
+    assert module.SESSION_COOKIE_HTTPONLY is True
+    assert module.SESSION_COOKIE_SECURE is True
+    assert module.SUPERSET_LOAD_EXAMPLES is False
+    assert module.FLASK_DEBUG is False
+    assert module.TALISMAN_CONFIG["content_security_policy"]["frame-ancestors"] == ["'self'", "https://control.example"]

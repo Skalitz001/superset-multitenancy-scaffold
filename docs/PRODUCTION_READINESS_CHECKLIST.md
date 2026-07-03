@@ -61,16 +61,16 @@ application profile.
 
 - [ ] Create a production Superset config separate from `docker/pythonpath_dev/superset_config.py`.
 - [ ] Require strong `SECRET_KEY` and `GUEST_TOKEN_JWT_SECRET` from secret storage.
-- [ ] Enable secure cookies: `SESSION_COOKIE_SECURE=True`, `SESSION_COOKIE_HTTPONLY=True`, and a deliberate `SESSION_COOKIE_SAMESITE` setting.
-- [ ] Re-enable Talisman or replace it with equivalent strict security headers.
-- [ ] Define explicit CSP, including strict `frame-ancestors` for embedded dashboards.
+- [x] Enable secure cookies: `SESSION_COOKIE_SECURE=True`, `SESSION_COOKIE_HTTPONLY=True`, and a deliberate `SESSION_COOKIE_SAMESITE` setting.
+- [x] Re-enable Talisman or replace it with equivalent strict security headers.
+- [x] Define explicit CSP, including strict `frame-ancestors` for embedded dashboards.
 - [ ] Disable development flags: `DEV_MODE`, `FLASK_DEBUG`, reload, debugger, and webpack dev server assumptions.
-- [ ] Disable example data loading in production.
+- [x] Disable example data loading in production.
 - [ ] Replace local URLs such as `localhost` and `host.docker.internal` with configured external/internal service URLs.
-- [ ] Configure `ENABLE_PROXY_FIX` only behind trusted reverse proxies/load balancers.
+- [x] Configure `ENABLE_PROXY_FIX` only behind trusted reverse proxies/load balancers.
 - [ ] Configure production metadata DB, Redis, Celery, worker, and beat settings.
 - [ ] Decide which feature flags are allowed in production and document why.
-- [ ] Add a config smoke test that starts Superset with production settings and fails on dev defaults.
+- [x] Add a config smoke test that starts Superset with production settings and fails on dev defaults.
 
 Relevant current surfaces:
 
