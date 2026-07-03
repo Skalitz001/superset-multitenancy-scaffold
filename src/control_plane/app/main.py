@@ -13,7 +13,16 @@ configure_logging()
 settings = get_settings()
 log = logging.getLogger("control_plane")
 
-app = FastAPI(title=settings.app_name, version="0.1.0")
+app = FastAPI(
+    title=settings.app_name,
+    version="0.1.0",
+    openapi_tags=[
+        {"name": "public", "description": "Unauthenticated health and discovery endpoints."},
+        {"name": "tenant-admin", "description": "Tenant-scoped administrator APIs."},
+        {"name": "platform-admin", "description": "Platform operator APIs restricted to global Super Admin actors."},
+        {"name": "service-only", "description": "Service-to-service APIs authenticated with service credentials."},
+    ],
+)
 app.include_router(router, prefix="/api/v1")
 
 static_dir = Path(__file__).resolve().parent / "static"

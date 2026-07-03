@@ -141,12 +141,12 @@ def _require_instance_visible(db: Session, actor: Actor, instance: SupersetInsta
         raise HTTPException(status_code=403, detail=f"Actor cannot {action} this instance")
 
 
-@router.get("/health")
+@router.get("/health", tags=["public"])
 def health():
     return {"status": "ok"}
 
 
-@router.post("/users", response_model=UserRead, status_code=201)
+@router.post("/users", response_model=UserRead, status_code=201, tags=["tenant-admin"])
 def create_user(payload: UserCreate, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     if db.query(User).filter(User.email == payload.email).first():
         raise HTTPException(status_code=409, detail="User email already exists")
@@ -158,7 +158,7 @@ def create_user(payload: UserCreate, db: Session = Depends(get_db), actor: Actor
     return user
 
 
-@router.get("/users", response_model=list[UserRead])
+@router.get("/users", response_model=list[UserRead], tags=["tenant-admin"])
 def list_users(q: str | None = Query(None, min_length=1, max_length=120), limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0), db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     visible_tenant_ids = _visible_tenant_ids(db, actor)
     if visible_tenant_ids is None:
@@ -180,7 +180,7 @@ def list_users(q: str | None = Query(None, min_length=1, max_length=120), limit:
     return _apply_pagination(query, limit, offset).all()
 
 
-@router.post("/tenants", response_model=TenantRead, status_code=201)
+@router.post("/tenants", response_model=TenantRead, status_code=201, tags=["tenant-admin"])
 def create_tenant(payload: TenantCreate, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     if db.query(Tenant).filter(Tenant.slug == payload.slug).first():
         raise HTTPException(status_code=409, detail="Tenant slug already exists")
@@ -199,7 +199,7 @@ def create_tenant(payload: TenantCreate, db: Session = Depends(get_db), actor: A
     return tenant
 
 
-@router.get("/tenants", response_model=list[TenantRead])
+@router.get("/tenants", response_model=list[TenantRead], tags=["tenant-admin"])
 def list_tenants(q: str | None = Query(None, min_length=1, max_length=120), limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0), db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     query = db.query(Tenant).filter(Tenant.status != Status.deleted)
     visible_tenant_ids = _visible_tenant_ids(db, actor)
@@ -213,7 +213,7 @@ def list_tenants(q: str | None = Query(None, min_length=1, max_length=120), limi
     return _apply_pagination(query.order_by(Tenant.id), limit, offset).all()
 
 
-@router.delete("/tenants/{tenant_id}", response_model=TenantRead)
+@router.delete("/tenants/{tenant_id}", response_model=TenantRead, tags=["tenant-admin"])
 def delete_tenant(tenant_id: int, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     tenant = db.get(Tenant, tenant_id)
     if not tenant:
@@ -257,7 +257,7 @@ def delete_tenant(tenant_id: int, db: Session = Depends(get_db), actor: Actor = 
     return tenant
 
 
-@router.post("/instances", response_model=InstanceRead, status_code=201)
+@router.post("/instances", response_model=InstanceRead, status_code=201, tags=["tenant-admin"])
 def register_instance(payload: InstanceCreate, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     tenant = db.get(Tenant, payload.tenant_id)
     if not tenant:
@@ -272,7 +272,7 @@ def register_instance(payload: InstanceCreate, db: Session = Depends(get_db), ac
     return instance
 
 
-@router.get("/instances", response_model=list[InstanceRead])
+@router.get("/instances", response_model=list[InstanceRead], tags=["tenant-admin"])
 def list_instances(q: str | None = Query(None, min_length=1, max_length=120), limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0), db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     query = db.query(SupersetInstance).filter(SupersetInstance.status != Status.deleted)
     visible_tenant_ids = _visible_tenant_ids(db, actor)
@@ -292,7 +292,7 @@ def list_instances(q: str | None = Query(None, min_length=1, max_length=120), li
     return _apply_pagination(query.order_by(SupersetInstance.id), limit, offset).all()
 
 
-@router.delete("/instances/{instance_id}", response_model=InstanceRead)
+@router.delete("/instances/{instance_id}", response_model=InstanceRead, tags=["tenant-admin"])
 def delete_instance(instance_id: int, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     instance = db.get(SupersetInstance, instance_id)
     if not instance:
@@ -328,7 +328,7 @@ def delete_instance(instance_id: int, db: Session = Depends(get_db), actor: Acto
     return instance
 
 
-@router.get("/instances/{instance_id}/health")
+@router.get("/instances/{instance_id}/health", tags=["tenant-admin"])
 def instance_health(instance_id: int, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     instance = db.get(SupersetInstance, instance_id)
     if not instance:
@@ -341,7 +341,7 @@ def instance_health(instance_id: int, db: Session = Depends(get_db), actor: Acto
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/instances/{instance_id}/activate-if-healthy", response_model=InstanceRead)
+@router.post("/instances/{instance_id}/activate-if-healthy", response_model=InstanceRead, tags=["tenant-admin"])
 def activate_instance_if_healthy(instance_id: int, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     instance = db.get(SupersetInstance, instance_id)
     if not instance:
@@ -368,7 +368,7 @@ def activate_instance_if_healthy(instance_id: int, db: Session = Depends(get_db)
     return instance
 
 
-@router.post("/instances/{instance_id}/lifecycle", response_model=InstanceRead)
+@router.post("/instances/{instance_id}/lifecycle", response_model=InstanceRead, tags=["tenant-admin"])
 def update_instance_lifecycle(
     instance_id: int,
     payload: InstanceLifecycleUpdate,
@@ -436,7 +436,7 @@ def update_instance_lifecycle(
     return instance
 
 
-@router.post("/instances/{instance_id}/health-checks", response_model=InstanceHealthCheckRead, status_code=201)
+@router.post("/instances/{instance_id}/health-checks", response_model=InstanceHealthCheckRead, status_code=201, tags=["tenant-admin"])
 def record_instance_health_check(instance_id: int, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     instance = db.get(SupersetInstance, instance_id)
     if not instance:
@@ -465,7 +465,7 @@ def record_instance_health_check(instance_id: int, db: Session = Depends(get_db)
     return check
 
 
-@router.get("/instances/{instance_id}/health-checks", response_model=list[InstanceHealthCheckRead])
+@router.get("/instances/{instance_id}/health-checks", response_model=list[InstanceHealthCheckRead], tags=["tenant-admin"])
 def list_instance_health_checks(instance_id: int, limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0), db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     instance = db.get(SupersetInstance, instance_id)
     if not instance:
@@ -479,12 +479,12 @@ def list_instance_health_checks(instance_id: int, limit: int = Query(50, ge=1, l
     return _apply_pagination(query, limit, offset).all()
 
 
-@router.get("/roles")
+@router.get("/roles", tags=["tenant-admin"])
 def list_roles(db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     return db.query(PlatformRole).order_by(PlatformRole.level_rank).all()
 
 
-@router.post("/role-assignments", response_model=RoleAssignmentRead, status_code=201)
+@router.post("/role-assignments", response_model=RoleAssignmentRead, status_code=201, tags=["tenant-admin"])
 def assign_role(payload: RoleAssignmentCreate, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     user = db.get(User, payload.user_id)
     if not user:
@@ -526,7 +526,7 @@ def assign_role(payload: RoleAssignmentCreate, db: Session = Depends(get_db), ac
     return assignment
 
 
-@router.get("/role-assignments", response_model=list[RoleAssignmentRead])
+@router.get("/role-assignments", response_model=list[RoleAssignmentRead], tags=["tenant-admin"])
 def list_role_assignments(q: str | None = Query(None, min_length=1, max_length=120), limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0), db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     query = db.query(UserTenantRole)
     visible_tenant_ids = _visible_tenant_ids(db, actor)
@@ -546,7 +546,7 @@ def list_role_assignments(q: str | None = Query(None, min_length=1, max_length=1
     return _apply_pagination(query.order_by(UserTenantRole.id), limit, offset).all()
 
 
-@router.delete("/role-assignments/{assignment_id}")
+@router.delete("/role-assignments/{assignment_id}", tags=["tenant-admin"])
 def delete_role_assignment(assignment_id: int, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     assignment = db.get(UserTenantRole, assignment_id)
     if not assignment:
@@ -572,14 +572,14 @@ def delete_role_assignment(assignment_id: int, db: Session = Depends(get_db), ac
     return {"id": assignment_id, "deleted": True}
 
 
-@router.post("/provisioning/dry-run")
+@router.post("/provisioning/dry-run", tags=["tenant-admin"])
 def provisioning_dry_run(payload: ProvisioningDryRunRequest, actor: Actor = Depends(get_current_actor)):
     provisioner = SupersetProvisioner()
     plan = provisioner.build_plan(tenant_slug=payload.tenant_slug, deployment_type=payload.deployment_type)
     return provisioner.dry_run(plan)
 
 
-@router.get("/superset/security-context/{tenant_slug}")
+@router.get("/superset/security-context/{tenant_slug}", tags=["service-only"])
 def superset_security_context(tenant_slug: str, db: Session = Depends(get_db), _: bool = Depends(require_service_api_key)):
     tenant = db.query(Tenant).filter(Tenant.slug == tenant_slug).first()
     if not tenant:
@@ -613,7 +613,7 @@ def superset_security_context(tenant_slug: str, db: Session = Depends(get_db), _
     }
 
 
-@router.post("/superset/health")
+@router.post("/superset/health", tags=["platform-admin"])
 def superset_health(payload: SupersetHealthRequest, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     _require_global_super_admin(db, actor)
     client = SupersetClient(payload.base_url)
@@ -623,7 +623,7 @@ def superset_health(payload: SupersetHealthRequest, db: Session = Depends(get_db
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/superset/login-probe")
+@router.post("/superset/login-probe", tags=["platform-admin"])
 def superset_login_probe(payload: SupersetLoginProbeRequest, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     _require_global_super_admin(db, actor)
     client = SupersetClient(payload.base_url)
@@ -642,7 +642,7 @@ def superset_login_probe(payload: SupersetLoginProbeRequest, db: Session = Depen
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/superset/admin-probe")
+@router.post("/superset/admin-probe", tags=["platform-admin"])
 def superset_admin_probe(payload: SupersetAdminProbeRequest, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     _require_global_super_admin(db, actor)
     client = SupersetClient(payload.base_url)
@@ -669,7 +669,7 @@ def superset_admin_probe(payload: SupersetAdminProbeRequest, db: Session = Depen
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.get("/secrets", response_model=list[SecretRead])
+@router.get("/secrets", response_model=list[SecretRead], tags=["tenant-admin"])
 def list_secrets(q: str | None = Query(None, min_length=1, max_length=120), limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0), db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     query = db.query(Secret)
     visible_tenant_ids = _visible_tenant_ids(db, actor)
@@ -683,7 +683,7 @@ def list_secrets(q: str | None = Query(None, min_length=1, max_length=120), limi
     return _apply_pagination(query.order_by(Secret.id.desc()), limit, offset).all()
 
 
-@router.post("/secrets/superset-admin", response_model=SecretRead, status_code=201)
+@router.post("/secrets/superset-admin", response_model=SecretRead, status_code=201, tags=["tenant-admin"])
 def create_superset_admin_secret(
     payload: SupersetAdminSecretCreate,
     db: Session = Depends(get_db),
@@ -846,7 +846,7 @@ def login_to_superset_admin(db: Session, instance: SupersetInstance, payload: Su
     return client, access_token, csrf_token
 
 
-@router.post("/superset/sync-user", response_model=SupersetUserSyncResponse)
+@router.post("/superset/sync-user", response_model=SupersetUserSyncResponse, tags=["tenant-admin"])
 def sync_user_to_superset(payload: SupersetUserSyncRequest, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     instance = db.get(SupersetInstance, payload.instance_id)
     if not instance:
@@ -903,7 +903,7 @@ def sync_user_to_superset(payload: SupersetUserSyncRequest, db: Session = Depend
 
 
 
-@router.post("/superset/issue-credentials", response_model=SupersetCredentialIssueResponse, status_code=201)
+@router.post("/superset/issue-credentials", response_model=SupersetCredentialIssueResponse, status_code=201, tags=["tenant-admin"])
 def issue_superset_credentials(
     payload: SupersetCredentialIssueRequest,
     db: Session = Depends(get_db),
@@ -1014,7 +1014,7 @@ def issue_superset_credentials(
     }
 
 
-@router.post("/superset/launch-access", response_model=SupersetCredentialIssueResponse, status_code=201)
+@router.post("/superset/launch-access", response_model=SupersetCredentialIssueResponse, status_code=201, tags=["tenant-admin"])
 def launch_superset_access(
     payload: SupersetLaunchAccessRequest,
     db: Session = Depends(get_db),
@@ -1149,7 +1149,7 @@ def launch_superset_access(
     return issue_superset_credentials(issue_payload, db=db, actor=actor)
 
 
-@router.post("/superset/assets", response_model=SupersetAssetResponse)
+@router.post("/superset/assets", response_model=SupersetAssetResponse, tags=["tenant-admin"])
 def list_superset_assets(payload: SupersetAdminAuthRequest, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     instance = db.get(SupersetInstance, payload.instance_id)
     if not instance:
@@ -1170,7 +1170,7 @@ def list_superset_assets(payload: SupersetAdminAuthRequest, db: Session = Depend
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/superset/databases", response_model=SupersetAssetResponse, status_code=201)
+@router.post("/superset/databases", response_model=SupersetAssetResponse, status_code=201, tags=["tenant-admin"])
 def create_superset_database(payload: SupersetDatabaseCreate, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     instance = db.get(SupersetInstance, payload.instance_id)
     if not instance:
@@ -1192,7 +1192,7 @@ def create_superset_database(payload: SupersetDatabaseCreate, db: Session = Depe
     return {"instance_id": instance.id, "result": result}
 
 
-@router.post("/superset/datasets", response_model=SupersetAssetResponse, status_code=201)
+@router.post("/superset/datasets", response_model=SupersetAssetResponse, status_code=201, tags=["tenant-admin"])
 def create_superset_dataset(payload: SupersetDatasetCreate, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     instance = db.get(SupersetInstance, payload.instance_id)
     if not instance:
@@ -1215,7 +1215,7 @@ def create_superset_dataset(payload: SupersetDatasetCreate, db: Session = Depend
     return {"instance_id": instance.id, "result": result}
 
 
-@router.post("/superset/charts", response_model=SupersetAssetResponse, status_code=201)
+@router.post("/superset/charts", response_model=SupersetAssetResponse, status_code=201, tags=["tenant-admin"])
 def create_superset_chart(payload: SupersetChartCreate, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     instance = db.get(SupersetInstance, payload.instance_id)
     if not instance:
@@ -1240,7 +1240,7 @@ def create_superset_chart(payload: SupersetChartCreate, db: Session = Depends(ge
     return {"instance_id": instance.id, "result": result}
 
 
-@router.post("/superset/sync-role-permissions-local", response_model=SupersetRolePermissionSyncResponse)
+@router.post("/superset/sync-role-permissions-local", response_model=SupersetRolePermissionSyncResponse, tags=["tenant-admin"])
 def sync_superset_role_permissions_local(payload: SupersetRolePermissionSyncRequest, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     instance = db.get(SupersetInstance, payload.instance_id)
     if not instance:
@@ -1269,7 +1269,7 @@ def sync_superset_role_permissions_local(payload: SupersetRolePermissionSyncRequ
     return {"instance_id": instance.id, **sync_result}
 
 
-@router.post("/provisioning/prepare-local", response_model=InstanceRead, status_code=201)
+@router.post("/provisioning/prepare-local", response_model=InstanceRead, status_code=201, tags=["tenant-admin"])
 def prepare_local_superset_instance(payload: LocalProvisionPrepareRequest, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     tenant = db.get(Tenant, payload.tenant_id)
     if not tenant:
@@ -1423,7 +1423,7 @@ def _async_provision_task(
         db.close()
 
 
-@router.post("/instances/provision", response_model=InstanceRead, status_code=201)
+@router.post("/instances/provision", response_model=InstanceRead, status_code=201, tags=["tenant-admin"])
 def provision_instance(
     payload: InstanceProvisionRequest,
     background_tasks: BackgroundTasks,
@@ -1520,7 +1520,7 @@ def provision_instance(
     return instance
 
 
-@router.post("/instances/{instance_id}/deprovision", response_model=InstanceRead)
+@router.post("/instances/{instance_id}/deprovision", response_model=InstanceRead, tags=["tenant-admin"])
 def deprovision_instance(
     instance_id: int,
     db: Session = Depends(get_db),
@@ -1566,7 +1566,7 @@ def deprovision_instance(
     return instance
 
 
-@router.get("/instances/{instance_id}/containers")
+@router.get("/instances/{instance_id}/containers", tags=["tenant-admin"])
 def get_instance_containers(
     instance_id: int,
     db: Session = Depends(get_db),

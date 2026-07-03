@@ -109,7 +109,7 @@ Value added: prevents cross-tenant data exposure and limits blast radius.
 - [x] Add pagination and search filters to list endpoints.
 - [ ] Add consistent error semantics that do not leak resource existence across tenant boundaries.
 - [x] Add route-level tests for cross-tenant read and write denial.
-- [ ] Add OpenAPI tags/metadata marking public, tenant-admin, platform-admin, and service-only routes.
+- [x] Add OpenAPI tags/metadata marking public, tenant-admin, platform-admin, and service-only routes.
 
 Relevant current surfaces:
 
