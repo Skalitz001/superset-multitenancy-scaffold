@@ -1,3 +1,6 @@
+from sqlalchemy import inspect
+
+from src.control_plane.app.core.config import get_settings
 from src.control_plane.app.db.session import Base, SessionLocal, engine
 from src.control_plane.app.models.entities import PlatformRole
 
@@ -8,9 +11,36 @@ DEFAULT_ROLES = [
     ("User", "Superset workspace user", 10),
 ]
 
+REQUIRED_TABLES = {
+    "users",
+    "tenants",
+    "platform_roles",
+    "user_tenant_roles",
+    "superset_instances",
+    "secrets",
+    "instance_health_checks",
+    "audit_events",
+}
+
+
+def ensure_schema_ready_for_seed() -> None:
+    settings = get_settings()
+    if settings.app_env.lower() not in {"prod", "production"}:
+        Base.metadata.create_all(bind=engine)
+        return
+
+    existing_tables = set(inspect(engine).get_table_names())
+    missing = sorted(REQUIRED_TABLES - existing_tables)
+    if missing:
+        raise RuntimeError(
+            "Production database schema is incomplete; run python scripts/migrate_db.py before seeding. "
+            + "Missing tables: "
+            + ", ".join(missing)
+        )
+
 
 def main():
-    Base.metadata.create_all(bind=engine)
+    ensure_schema_ready_for_seed()
     db = SessionLocal()
     try:
         for name, description, rank in DEFAULT_ROLES:

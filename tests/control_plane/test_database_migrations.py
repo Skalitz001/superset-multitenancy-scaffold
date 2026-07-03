@@ -1,0 +1,56 @@
+from types import SimpleNamespace
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import create_engine, inspect
+
+from scripts import init_db
+from src.control_plane.app.core.config import get_settings
+
+
+def test_alembic_baseline_creates_complete_control_plane_schema(tmp_path, monkeypatch):
+    db_path = tmp_path / "control_plane.sqlite"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_path}")
+    get_settings.cache_clear()
+    try:
+        command.upgrade(Config("alembic.ini"), "head")
+    finally:
+        get_settings.cache_clear()
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    inspector = inspect(engine)
+
+    assert set(inspector.get_table_names()) >= init_db.REQUIRED_TABLES | {"alembic_version"}
+    assert {column["name"] for column in inspector.get_columns("superset_instances")} >= {
+        "tenant_id",
+        "status",
+        "updated_at",
+        "row_version",
+    }
+
+    indexes_by_table = {
+        table: {index["name"] for index in inspector.get_indexes(table)}
+        for table in ("tenants", "superset_instances", "secrets", "audit_events")
+    }
+    assert "ix_tenants_parent_status" in indexes_by_table["tenants"]
+    assert "ix_superset_instances_tenant_status" in indexes_by_table["superset_instances"]
+    assert "ix_secrets_tenant_target" in indexes_by_table["secrets"]
+    assert "ix_audit_events_tenant_created" in indexes_by_table["audit_events"]
+
+    unique_constraints = {
+        constraint["name"]
+        for constraint in inspector.get_unique_constraints("user_tenant_roles")
+    }
+    assert "uq_user_tenant_roles_user_tenant_role" in unique_constraints
+
+
+def test_production_init_refuses_to_create_missing_schema(monkeypatch):
+    engine = create_engine("sqlite://")
+    monkeypatch.setattr(init_db, "engine", engine)
+    monkeypatch.setattr(init_db, "get_settings", lambda: SimpleNamespace(app_env="production"))
+
+    with pytest.raises(RuntimeError, match="schema is incomplete"):
+        init_db.ensure_schema_ready_for_seed()
+
+    assert inspect(engine).get_table_names() == []

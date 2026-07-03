@@ -1,7 +1,7 @@
 import enum
 from datetime import datetime
 
-from sqlalchemy import DateTime, Enum, ForeignKey, Integer, String, Text
+from sqlalchemy import DateTime, Enum, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.control_plane.app.db.session import Base
@@ -30,6 +30,7 @@ class User(Base):
 
 class Tenant(Base):
     __tablename__ = "tenants"
+    __table_args__ = (Index("ix_tenants_parent_status", "parent_tenant_id", "status"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(255))
@@ -39,6 +40,7 @@ class Tenant(Base):
     status: Mapped[Status] = mapped_column(Enum(Status), default=Status.active)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     parent = relationship("Tenant", remote_side=[id])
 
@@ -54,6 +56,10 @@ class PlatformRole(Base):
 
 class UserTenantRole(Base):
     __tablename__ = "user_tenant_roles"
+    __table_args__ = (
+        UniqueConstraint("user_id", "tenant_id", "role_id", name="uq_user_tenant_roles_user_tenant_role"),
+        Index("ix_user_tenant_roles_tenant_role", "tenant_id", "role_id"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
@@ -65,6 +71,7 @@ class UserTenantRole(Base):
 
 class SupersetInstance(Base):
     __tablename__ = "superset_instances"
+    __table_args__ = (Index("ix_superset_instances_tenant_status", "tenant_id", "status"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
@@ -75,10 +82,16 @@ class SupersetInstance(Base):
     status: Mapped[Status] = mapped_column(Enum(Status), default=Status.provisioning)
     version: Mapped[str | None] = mapped_column(String(50), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    row_version: Mapped[int] = mapped_column(Integer, default=1)
 
 
 class Secret(Base):
     __tablename__ = "secrets"
+    __table_args__ = (
+        UniqueConstraint("target_type", "target_id", "name", name="uq_secrets_target_name"),
+        Index("ix_secrets_tenant_target", "tenant_id", "target_type", "target_id"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     tenant_id: Mapped[int | None] = mapped_column(ForeignKey("tenants.id"), nullable=True)
@@ -93,6 +106,7 @@ class Secret(Base):
 
 class InstanceHealthCheck(Base):
     __tablename__ = "instance_health_checks"
+    __table_args__ = (Index("ix_instance_health_checks_tenant_checked", "tenant_id", "checked_at"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     instance_id: Mapped[int] = mapped_column(ForeignKey("superset_instances.id"), index=True)
@@ -105,6 +119,10 @@ class InstanceHealthCheck(Base):
 
 class AuditEvent(Base):
     __tablename__ = "audit_events"
+    __table_args__ = (
+        Index("ix_audit_events_tenant_created", "tenant_id", "created_at"),
+        Index("ix_audit_events_actor_created", "actor_user_id", "created_at"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     tenant_id: Mapped[int | None] = mapped_column(ForeignKey("tenants.id"), nullable=True)

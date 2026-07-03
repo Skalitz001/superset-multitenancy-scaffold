@@ -82,12 +82,12 @@ Relevant current surfaces:
 
 Value added: makes deploys repeatable and protects control-plane state.
 
-- [ ] Replace `Base.metadata.create_all()` production usage with Alembic-only schema management.
-- [ ] Create full baseline migrations for users, tenants, platform roles, assignments, instances, secrets, health checks, and audit events.
+- [x] Replace `Base.metadata.create_all()` production usage with Alembic-only schema management.
+- [x] Create full baseline migrations for users, tenants, platform roles, assignments, instances, secrets, health checks, and audit events.
 - [ ] Add unique constraints for role assignments and secret target/name/version combinations.
-- [ ] Add required indexes for tenant-scoped reads and lifecycle operations.
+- [x] Add required indexes for tenant-scoped reads and lifecycle operations.
 - [ ] Add foreign-key delete behavior deliberately: restrict, cascade, or soft-delete.
-- [ ] Add `updated_at` where lifecycle state can change.
+- [x] Add `updated_at` where lifecycle state can change.
 - [ ] Add optimistic locking or state-transition guards for provisioning/lifecycle rows.
 - [ ] Add migration upgrade/downgrade tests against PostgreSQL, not only SQLite.
 - [ ] Add backup and restore runbook for the control-plane database.
