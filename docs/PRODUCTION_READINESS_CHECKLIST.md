@@ -1,0 +1,345 @@
+# Production Readiness Checklist
+
+This checklist is ordered by value added and priority. The goal is to make the
+current development-proven control plane and Superset bridge safe to operate
+before changing the runtime platform. Kubernetes/Helm migration is intentionally
+kept last.
+
+Priority key:
+
+- P0: Security or data-loss blocker. Do before any external production exposure.
+- P1: Required for a reliable private beta or controlled production rollout.
+- P2: Required for scale, maintainability, and repeatable operations.
+- P3: Platform migration and long-term operational maturity.
+
+## 1. Replace Development Authentication and Authorization (P0)
+
+Value added: prevents trivial impersonation and makes every later admin workflow
+safe enough to expose beyond a local machine.
+
+- [ ] Replace `X-Control-Plane-API-Key` plus `X-Actor-User-Id` trust with real user authentication.
+- [ ] Add OIDC/SAML login for the admin portal.
+- [ ] Add signed server-side sessions or JWT validation with issuer, audience, expiry, and key rotation.
+- [ ] Add CSRF protection for browser-based write operations.
+- [ ] Separate human admin auth from service-to-service auth.
+- [ ] Use OAuth client credentials, mTLS, or signed service tokens for Superset-to-control-plane calls.
+- [ ] Remove default `dev-control-plane-key` behavior from production config.
+- [ ] Add explicit role-policy checks for each route, not only broad tenant-manage checks.
+- [ ] Add authorization tests for super admin, tenant admin, manager, user, and unauthorized actors.
+
+Relevant current surfaces:
+
+- `src/control_plane/app/security/auth.py`
+- `src/control_plane/app/static/admin/app.js`
+- `src/control_plane/app/api/routes.py`
+
+## 2. Move Secrets to Managed Secret Storage (P0)
+
+Value added: removes credential disclosure risk and enables key rotation.
+
+- [ ] Replace local HMAC/XOR-style secret storage with KMS, Vault, AWS Secrets Manager, GCP Secret Manager, or equivalent.
+- [ ] Store only secret references in the control-plane database.
+- [ ] Add encryption-key versioning and rotation.
+- [ ] Add Superset `SECRET_KEY` rotation runbook using `PREVIOUS_SECRET_KEY` and `superset re-encrypt-secrets`.
+- [ ] Stop rendering long-lived secrets into generated compose/config files.
+- [ ] Stop saving generated admin/user passwords unless there is a defined credential retrieval and expiration policy.
+- [ ] Add secret access audit events with actor, tenant, target, and purpose.
+- [ ] Redact credentials from API errors, logs, generated files, and audit payloads.
+- [ ] Add tests proving secret values are never returned by list/read endpoints.
+
+Relevant current surfaces:
+
+- `src/control_plane/app/core/config.py`
+- `src/control_plane/app/services/secrets.py`
+- `infra/docker/docker-compose.tenant.yml.j2`
+- `infra/docker/tenant_superset_config.py.j2`
+
+## 3. Harden Superset Runtime Configuration (P0)
+
+Value added: converts Superset from local dev behavior to a secure web
+application profile.
+
+- [ ] Create a production Superset config separate from `docker/pythonpath_dev/superset_config.py`.
+- [ ] Require strong `SECRET_KEY` and `GUEST_TOKEN_JWT_SECRET` from secret storage.
+- [ ] Enable secure cookies: `SESSION_COOKIE_SECURE=True`, `SESSION_COOKIE_HTTPONLY=True`, and a deliberate `SESSION_COOKIE_SAMESITE` setting.
+- [ ] Re-enable Talisman or replace it with equivalent strict security headers.
+- [ ] Define explicit CSP, including strict `frame-ancestors` for embedded dashboards.
+- [ ] Disable development flags: `DEV_MODE`, `FLASK_DEBUG`, reload, debugger, and webpack dev server assumptions.
+- [ ] Disable example data loading in production.
+- [ ] Replace local URLs such as `localhost` and `host.docker.internal` with configured external/internal service URLs.
+- [ ] Configure `ENABLE_PROXY_FIX` only behind trusted reverse proxies/load balancers.
+- [ ] Configure production metadata DB, Redis, Celery, worker, and beat settings.
+- [ ] Decide which feature flags are allowed in production and document why.
+- [ ] Add a config smoke test that starts Superset with production settings and fails on dev defaults.
+
+Relevant current surfaces:
+
+- `/home/desktop/superset/docker/pythonpath_dev/superset_config.py`
+- `/home/desktop/superset/docker/.env`
+- `infra/docker/tenant_superset_config.py.j2`
+
+## 4. Complete Control-Plane Database Migrations (P0)
+
+Value added: makes deploys repeatable and protects control-plane state.
+
+- [ ] Replace `Base.metadata.create_all()` production usage with Alembic-only schema management.
+- [ ] Create full baseline migrations for users, tenants, platform roles, assignments, instances, secrets, health checks, and audit events.
+- [ ] Add unique constraints for role assignments and secret target/name/version combinations.
+- [ ] Add required indexes for tenant-scoped reads and lifecycle operations.
+- [ ] Add foreign-key delete behavior deliberately: restrict, cascade, or soft-delete.
+- [ ] Add `updated_at` where lifecycle state can change.
+- [ ] Add optimistic locking or state-transition guards for provisioning/lifecycle rows.
+- [ ] Add migration upgrade/downgrade tests against PostgreSQL, not only SQLite.
+- [ ] Add backup and restore runbook for the control-plane database.
+
+Relevant current surfaces:
+
+- `scripts/init_db.py`
+- `migrations/versions/20260616_0001_baseline_control_plane.py`
+- `src/control_plane/app/models/entities.py`
+
+## 5. Scope API Reads and Split Operator APIs (P0)
+
+Value added: prevents cross-tenant data exposure and limits blast radius.
+
+- [ ] Filter `/users`, `/tenants`, `/instances`, `/role-assignments`, `/secrets`, health, and asset reads by actor scope.
+- [ ] Split platform-operator APIs from tenant-admin APIs.
+- [ ] Restrict Superset probe endpoints to operator users or remove them from production.
+- [ ] Validate that requested users, tenants, roles, and instances belong to the same allowed scope.
+- [ ] Add pagination and search filters to list endpoints.
+- [ ] Add consistent error semantics that do not leak resource existence across tenant boundaries.
+- [ ] Add route-level tests for cross-tenant read and write denial.
+- [ ] Add OpenAPI tags/metadata marking public, tenant-admin, platform-admin, and service-only routes.
+
+Relevant current surfaces:
+
+- `src/control_plane/app/api/routes.py`
+- `src/control_plane/app/security/hierarchy.py`
+- `src/control_plane/app/schemas/entities.py`
+
+## 6. Define Strong Tenant Isolation Before Scaling (P1)
+
+Value added: establishes whether the platform is actually multi-tenant or just
+multi-instance.
+
+- [ ] Choose the production isolation model per tenant: dedicated Superset metadata DB, schema, or shared DB with strict ownership.
+- [ ] Use separate DB users/credentials per tenant instance.
+- [ ] Use separate Redis namespaces or separate Redis databases/clusters where risk requires it.
+- [ ] Avoid relying only on Redis DB numbers and cache key prefixes for security isolation.
+- [ ] Add network boundaries so tenant Superset instances can only reach allowed control-plane, metadata DB, Redis, and data sources.
+- [ ] Add resource quotas per tenant instance.
+- [ ] Add tenant lifecycle states with allowed transitions and owner approvals.
+- [ ] Define tenant deletion retention, backup purge, and legal hold behavior.
+- [ ] Add isolation tests proving one tenant cannot list, access, or mutate another tenant's assets.
+
+Relevant current surfaces:
+
+- `infra/docker/tenant_superset_config.py.j2`
+- `src/control_plane/app/provisioning/docker_provisioner.py`
+- `src/control_plane/app/services/superset_sync.py`
+
+## 7. Make Provisioning Durable and Idempotent (P1)
+
+Value added: removes common production failure modes: duplicate resources,
+half-created tenants, and invisible background failures.
+
+- [ ] Move long-running provisioning out of FastAPI request/background tasks.
+- [ ] Use a durable job queue such as Celery, RQ, Dramatiq, or an external workflow engine.
+- [ ] Add idempotency keys for tenant/instance provisioning requests.
+- [ ] Add distributed locks around port/resource allocation and instance creation.
+- [ ] Persist provisioning steps and step-level errors.
+- [ ] Add retry policies with backoff and terminal failure states.
+- [ ] Add compensating cleanup for failed DB creation, config rendering, Superset init, and user sync.
+- [ ] Stop using generated host ports as production routing identity.
+- [ ] Record the actual Superset image/app version instead of hardcoded `3.1.0`.
+- [ ] Add admin-secret bootstrap through a service account or one-time setup job, not a reusable admin password.
+- [ ] Add integration tests for duplicate requests, failure during each step, retry, and deprovision.
+
+Relevant current surfaces:
+
+- `src/control_plane/app/api/routes.py`
+- `src/control_plane/app/provisioning/docker_provisioner.py`
+
+## 8. Package the Control Plane for Production (P1)
+
+Value added: creates a deployable artifact instead of a local Python process.
+
+- [ ] Add a control-plane Dockerfile.
+- [ ] Run as a non-root user.
+- [ ] Use a non-reload ASGI server command, for example `uvicorn` workers behind a process manager or `gunicorn` with Uvicorn workers.
+- [ ] Add `/healthz` and `/readyz` endpoints with database and dependency checks.
+- [ ] Add environment-specific config validation that fails startup on dev defaults.
+- [ ] Add dependency lock generation and vulnerability scanning.
+- [ ] Split runtime dependencies from test/dev dependencies.
+- [ ] Add CI build, lint, type check, unit tests, and integration tests.
+- [ ] Add SBOM generation and image signing if required by the deployment environment.
+
+Relevant current surfaces:
+
+- `requirements.txt`
+- `Makefile`
+- `src/control_plane/app/main.py`
+
+## 9. Build a Production Superset Image (P1)
+
+Value added: removes bind mounts and makes Superset reproducible.
+
+- [ ] Build from Superset `lean` image or a pinned release tag.
+- [ ] Install required DB drivers and browser dependencies in CI, not at container startup.
+- [ ] Package `control_plane_security.py` as a maintained module or Superset extension.
+- [ ] Copy production `superset_config.py` into the image or mount it as a secret/config.
+- [ ] Remove local source bind mounts from tenant runtime.
+- [ ] Avoid root containers in production.
+- [ ] Add image version labels and expose the version to the control plane.
+- [ ] Add image smoke tests for web, worker, beat, and migration/init jobs.
+
+Relevant current surfaces:
+
+- `/home/desktop/superset/Dockerfile`
+- `/home/desktop/superset/docker-compose.yml`
+- `/home/desktop/superset/docker/pythonpath_dev/control_plane_security.py`
+
+## 10. Replace Direct Metadata DB Permission Writes (P1)
+
+Value added: avoids corrupting Superset internals and improves upgrade safety.
+
+- [ ] Stop writing directly to Superset FAB permission tables from the control plane.
+- [ ] Prefer Superset REST APIs, a tenant-local Superset CLI command, or a minimal authenticated Superset-side service hook.
+- [ ] Make role creation and permission copying version-aware.
+- [ ] Add rollback behavior for failed role/user sync.
+- [ ] Add tests against the actual Superset version in use.
+- [ ] Document the supported Superset versions for the bridge.
+
+Relevant current surfaces:
+
+- `src/control_plane/app/services/superset_sync.py`
+- `src/control_plane/app/services/superset_permission_sync.py`
+
+## 11. Secure Data-Source and Asset Operations (P1)
+
+Value added: prevents tenant admins from turning Superset into an SSRF or data
+exfiltration path.
+
+- [ ] Validate and allowlist database engines and hosts for `sqlalchemy_uri`.
+- [ ] Reject localhost, link-local, metadata service, and internal control-plane targets unless explicitly allowed.
+- [ ] Store data-source credentials through Superset's encrypted extra mechanism or managed secrets.
+- [ ] Add policy checks for who can create databases, datasets, charts, and dashboards.
+- [ ] Add audit fields for created/updated Superset asset IDs.
+- [ ] Disable CTAS/CVAS/DML by default unless a tenant policy allows them.
+- [ ] Add tests for forbidden URI schemes, forbidden hosts, and cross-tenant asset access.
+
+Relevant current surfaces:
+
+- `src/control_plane/app/api/routes.py`
+- `src/control_plane/app/integrations/superset_client.py`
+
+## 12. Add Observability, Audit, and Alerting (P1)
+
+Value added: lets operators detect failures and prove who changed what.
+
+- [ ] Emit structured logs to stdout for central log collection.
+- [ ] Add request IDs and propagate them to Superset calls and provisioning jobs.
+- [ ] Add metrics for API latency, errors, provisioning duration, lifecycle state counts, tenant count, and Superset health.
+- [ ] Add traces for control-plane to Superset calls.
+- [ ] Add alerting for failed provisioning, unhealthy instances, repeated auth failures, and secret access anomalies.
+- [ ] Make audit events append-only from the application perspective.
+- [ ] Include actor, tenant, target, correlation ID, source IP, and user agent in audit events.
+- [ ] Add retention policy for operational logs and audit events.
+
+Relevant current surfaces:
+
+- `src/control_plane/app/core/logging.py`
+- `src/control_plane/app/services/audit.py`
+
+## 13. Add Backup, Restore, and Disaster Recovery (P1)
+
+Value added: protects customer dashboards, credentials, and control-plane state.
+
+- [ ] Back up the control-plane database.
+- [ ] Back up every tenant Superset metadata database.
+- [ ] Back up external secret references and key metadata.
+- [ ] Define RPO/RTO targets.
+- [ ] Test restore into a separate environment.
+- [ ] Add dashboard/dataset export strategy for tenant-level recovery.
+- [ ] Add runbook for accidental tenant deletion.
+- [ ] Add runbook for Superset `SECRET_KEY` loss or rotation.
+
+## 14. Add Production Test Gates (P2)
+
+Value added: prevents regressions as hardening changes land.
+
+- [ ] Keep existing unit tests, but add PostgreSQL-backed integration tests.
+- [ ] Add real Superset smoke tests for login, CSRF, role sync, user sync, asset list, and dashboard access.
+- [ ] Add provisioning tests with concurrent requests.
+- [ ] Add security tests for auth bypass, cross-tenant reads, bad URLs, and secret leakage.
+- [ ] Add migration tests from empty DB and from a seeded previous version.
+- [ ] Add browser tests for the admin portal's authenticated flows.
+- [ ] Add static analysis and dependency vulnerability checks in CI.
+- [ ] Add performance tests for list endpoints and provisioning queue throughput.
+
+Relevant current surfaces:
+
+- `tests/control_plane/`
+- `/home/desktop/superset/tests/`
+
+## 15. Improve Admin Portal for Production Operators (P2)
+
+Value added: makes operator workflows safer and less error-prone.
+
+- [ ] Remove editable API key and actor ID fields from the UI.
+- [ ] Add authenticated user profile and active role/scope display.
+- [ ] Hide actions the actor cannot perform.
+- [ ] Add confirmation flows for destructive lifecycle operations.
+- [ ] Add async provisioning status pages instead of blocking request/response flows.
+- [ ] Add pagination, filtering, and tenant scoping to tables.
+- [ ] Avoid showing one-time passwords after initial display; prefer invite/reset flows.
+- [ ] Add accessible error handling and request correlation IDs in UI errors.
+
+Relevant current surfaces:
+
+- `src/control_plane/app/static/admin/`
+
+## 16. Create Deployment and Operations Documentation (P2)
+
+Value added: makes production support repeatable.
+
+- [ ] Document environment variables and mark secret vs non-secret values.
+- [ ] Document supported deployment modes and explicitly mark local Docker Compose as dev-only.
+- [ ] Document tenant provisioning, suspension, deprovisioning, and restore workflows.
+- [ ] Document Superset image build and version upgrade flow.
+- [ ] Document DB migration process and rollback policy.
+- [ ] Document incident response for secret leak, tenant data leak, failed provisioning, and Superset outage.
+- [ ] Document SLOs, alerts, dashboards, and escalation paths.
+- [ ] Keep stale local MVP docs separate from production docs.
+
+## 17. Kubernetes/Helm Migration (P3, Last)
+
+Value added: provides scalable and resilient runtime infrastructure after the
+application, security model, and operational contracts are production-ready.
+
+Do this last because Kubernetes will not solve weak auth, secret handling,
+tenant isolation, incomplete migrations, or unsafe APIs. It will only make those
+problems distributed.
+
+- [ ] Build production control-plane image and Superset image first.
+- [ ] Create Helm chart or Kustomize manifests for the control plane.
+- [ ] Use the official Superset Helm chart as the starting point for Superset runtime.
+- [ ] Decide whether each tenant is a Helm release, namespace, deployment group, or logical instance managed by an operator.
+- [ ] Use managed PostgreSQL and Redis where possible, or production-grade in-cluster operators if required.
+- [ ] Add Ingress/TLS routing for tenant hostnames or paths.
+- [ ] Add Kubernetes Secrets or external-secrets integration.
+- [ ] Add NetworkPolicies for control plane, Superset, Redis, metadata DB, and data-source egress.
+- [ ] Add CPU/memory requests and limits for web, worker, beat, and init jobs.
+- [ ] Add HPA/autoscaling only after baseline resource metrics exist.
+- [ ] Add rolling update and migration sequencing.
+- [ ] Add pod disruption budgets for critical services.
+- [ ] Add backup jobs and restore jobs.
+- [ ] Add per-environment values files for dev, staging, and production.
+- [ ] Add cluster smoke tests to verify tenant provisioning and Superset access after deploy.
+
+## Suggested Execution Order
+
+- [ ] Phase 1: Items 1-5. Security and data correctness blockers.
+- [ ] Phase 2: Items 6-11. Reliable tenant operation and production Superset behavior.
+- [ ] Phase 3: Items 12-16. Observability, tests, operator experience, and runbooks.
+- [ ] Phase 4: Item 17. Kubernetes/Helm migration after the system is already production-safe.

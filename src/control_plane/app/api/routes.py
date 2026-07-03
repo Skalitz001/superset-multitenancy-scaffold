@@ -46,7 +46,7 @@ from src.control_plane.app.schemas.entities import (
     UserRead,
 )
 from src.control_plane.app.security.auth import Actor, get_current_actor, require_service_api_key
-from src.control_plane.app.security.hierarchy import ADMIN_RANK, can_assign_role, can_manage_tenant, has_global_super_admin
+from src.control_plane.app.security.hierarchy import ADMIN_RANK, can_assign_role, can_manage_tenant, get_descendant_tenant_ids, has_global_super_admin
 from src.control_plane.app.services.audit import record_audit_event
 from src.control_plane.app.services.secrets import load_superset_admin_secret, store_superset_admin_secret, store_superset_user_secret
 from src.control_plane.app.services.superset_permission_sync import copy_superset_role_permissions_local
@@ -98,6 +98,27 @@ def _delete_instance_secrets(db: Session, instance: SupersetInstance) -> int:
     ).delete(synchronize_session=False)
 
 
+def _visible_tenant_ids(db: Session, actor: Actor) -> set[int] | None:
+    if has_global_super_admin(db, actor.user_id):
+        return None
+    rows = db.query(UserTenantRole.tenant_id).filter(UserTenantRole.user_id == actor.user_id).all()
+    visible: set[int] = set()
+    for (tenant_id,) in rows:
+        visible.update(get_descendant_tenant_ids(db, tenant_id))
+    return visible
+
+
+def _require_global_super_admin(db: Session, actor: Actor) -> None:
+    if not has_global_super_admin(db, actor.user_id):
+        raise HTTPException(status_code=403, detail="Only Super Admin can use this operator endpoint")
+
+
+def _require_instance_visible(db: Session, actor: Actor, instance: SupersetInstance, action: str) -> None:
+    visible_tenant_ids = _visible_tenant_ids(db, actor)
+    if visible_tenant_ids is not None and instance.tenant_id not in visible_tenant_ids:
+        raise HTTPException(status_code=403, detail=f"Actor cannot {action} this instance")
+
+
 @router.get("/health")
 def health():
     return {"status": "ok"}
@@ -117,7 +138,17 @@ def create_user(payload: UserCreate, db: Session = Depends(get_db), actor: Actor
 
 @router.get("/users", response_model=list[UserRead])
 def list_users(db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
-    return db.query(User).order_by(User.id).all()
+    visible_tenant_ids = _visible_tenant_ids(db, actor)
+    if visible_tenant_ids is None:
+        return db.query(User).order_by(User.id).all()
+    query = (
+        db.query(User)
+        .outerjoin(UserTenantRole, UserTenantRole.user_id == User.id)
+        .filter((User.id == actor.user_id) | (UserTenantRole.tenant_id.in_(visible_tenant_ids)))
+        .distinct()
+        .order_by(User.id)
+    )
+    return query.all()
 
 
 @router.post("/tenants", response_model=TenantRead, status_code=201)
@@ -141,7 +172,13 @@ def create_tenant(payload: TenantCreate, db: Session = Depends(get_db), actor: A
 
 @router.get("/tenants", response_model=list[TenantRead])
 def list_tenants(db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
-    return db.query(Tenant).filter(Tenant.status != Status.deleted).order_by(Tenant.id).all()
+    query = db.query(Tenant).filter(Tenant.status != Status.deleted)
+    visible_tenant_ids = _visible_tenant_ids(db, actor)
+    if visible_tenant_ids is not None:
+        if not visible_tenant_ids:
+            return []
+        query = query.filter(Tenant.id.in_(visible_tenant_ids))
+    return query.order_by(Tenant.id).all()
 
 
 @router.delete("/tenants/{tenant_id}", response_model=TenantRead)
@@ -205,7 +242,13 @@ def register_instance(payload: InstanceCreate, db: Session = Depends(get_db), ac
 
 @router.get("/instances", response_model=list[InstanceRead])
 def list_instances(db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
-    return db.query(SupersetInstance).filter(SupersetInstance.status != Status.deleted).order_by(SupersetInstance.id).all()
+    query = db.query(SupersetInstance).filter(SupersetInstance.status != Status.deleted)
+    visible_tenant_ids = _visible_tenant_ids(db, actor)
+    if visible_tenant_ids is not None:
+        if not visible_tenant_ids:
+            return []
+        query = query.filter(SupersetInstance.tenant_id.in_(visible_tenant_ids))
+    return query.order_by(SupersetInstance.id).all()
 
 
 @router.delete("/instances/{instance_id}", response_model=InstanceRead)
@@ -249,6 +292,7 @@ def instance_health(instance_id: int, db: Session = Depends(get_db), actor: Acto
     instance = db.get(SupersetInstance, instance_id)
     if not instance:
         raise HTTPException(status_code=404, detail="Instance not found")
+    _require_instance_visible(db, actor, instance, "view")
     client = SupersetClient(instance.url)
     try:
         return {"instance_id": instance.id, "base_url": instance.url, "health": client.health()}
@@ -443,7 +487,13 @@ def assign_role(payload: RoleAssignmentCreate, db: Session = Depends(get_db), ac
 
 @router.get("/role-assignments", response_model=list[RoleAssignmentRead])
 def list_role_assignments(db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
-    return db.query(UserTenantRole).order_by(UserTenantRole.id).all()
+    query = db.query(UserTenantRole)
+    visible_tenant_ids = _visible_tenant_ids(db, actor)
+    if visible_tenant_ids is not None:
+        if not visible_tenant_ids:
+            return []
+        query = query.filter(UserTenantRole.tenant_id.in_(visible_tenant_ids))
+    return query.order_by(UserTenantRole.id).all()
 
 
 @router.delete("/role-assignments/{assignment_id}")
@@ -514,7 +564,8 @@ def superset_security_context(tenant_slug: str, db: Session = Depends(get_db), _
 
 
 @router.post("/superset/health")
-def superset_health(payload: SupersetHealthRequest, actor: Actor = Depends(get_current_actor)):
+def superset_health(payload: SupersetHealthRequest, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
+    _require_global_super_admin(db, actor)
     client = SupersetClient(payload.base_url)
     try:
         return {"base_url": payload.base_url, "health": client.health()}
@@ -523,7 +574,8 @@ def superset_health(payload: SupersetHealthRequest, actor: Actor = Depends(get_c
 
 
 @router.post("/superset/login-probe")
-def superset_login_probe(payload: SupersetLoginProbeRequest, actor: Actor = Depends(get_current_actor)):
+def superset_login_probe(payload: SupersetLoginProbeRequest, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
+    _require_global_super_admin(db, actor)
     client = SupersetClient(payload.base_url)
     credentials = SupersetCredentials(
         base_url=payload.base_url,
@@ -541,7 +593,8 @@ def superset_login_probe(payload: SupersetLoginProbeRequest, actor: Actor = Depe
 
 
 @router.post("/superset/admin-probe")
-def superset_admin_probe(payload: SupersetAdminProbeRequest, actor: Actor = Depends(get_current_actor)):
+def superset_admin_probe(payload: SupersetAdminProbeRequest, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
+    _require_global_super_admin(db, actor)
     client = SupersetClient(payload.base_url)
     credentials = SupersetCredentials(
         base_url=payload.base_url,

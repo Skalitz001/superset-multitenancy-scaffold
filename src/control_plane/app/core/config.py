@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -22,6 +23,26 @@ class Settings(BaseSettings):
     base_superset_compose_dir: str = "/home/desktop/superset"
     base_superset_compose_file: str = "docker-compose.yml"
     base_superset_services: str = "db redis"
+
+    @model_validator(mode="after")
+    def validate_production_settings(self):
+        if self.app_env.lower() not in {"prod", "production"}:
+            return self
+
+        failures = []
+        if self.control_plane_api_key in {"", "dev-control-plane-key"}:
+            failures.append("CONTROL_PLANE_API_KEY must be set to a non-development value")
+        if self.secret_encryption_key in {"", "dev-secret-encryption-key-change-me"}:
+            failures.append("SECRET_ENCRYPTION_KEY must be set to a non-development value")
+        if self.tenant_database_password in {"", "superset", "postgres"}:
+            failures.append("TENANT_DATABASE_PASSWORD must be set to a non-development value")
+        if self.base_superset_auto_start:
+            failures.append("BASE_SUPERSET_AUTO_START must be disabled in production")
+        if self.tenant_superset_image.endswith(":latest"):
+            failures.append("TENANT_SUPERSET_IMAGE must be pinned to an immutable production tag")
+        if failures:
+            raise ValueError("Production configuration is unsafe: " + "; ".join(failures))
+        return self
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
 

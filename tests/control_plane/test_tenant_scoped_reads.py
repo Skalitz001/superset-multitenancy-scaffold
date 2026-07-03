@@ -1,0 +1,138 @@
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from src.control_plane.app.db.session import Base, get_db
+from src.control_plane.app.main import app
+from src.control_plane.app.models.entities import (
+    PlatformRole,
+    Status,
+    SupersetInstance,
+    Tenant,
+    User,
+    UserTenantRole,
+)
+
+API_KEY = "dev-control-plane-key"
+
+
+def auth_headers(actor_id: int):
+    return {"X-Control-Plane-API-Key": API_KEY, "X-Actor-User-Id": str(actor_id)}
+
+
+def build_scoped_client():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(bind=engine)
+    TestingSessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False)
+    db = TestingSessionLocal()
+
+    super_role = PlatformRole(name="Super Admin", description="", level_rank=100)
+    admin_role = PlatformRole(name="Admin", description="", level_rank=80)
+    manager_role = PlatformRole(name="Manager", description="", level_rank=50)
+    user_role = PlatformRole(name="User", description="", level_rank=10)
+    super_user = User(email="super@example.local", display_name="Super")
+    root_admin = User(email="root-admin@example.local", display_name="Root Admin")
+    child_manager = User(email="child-manager@example.local", display_name="Child Manager")
+    child_user = User(email="child-user@example.local", display_name="Child User")
+    sibling_user = User(email="sibling-user@example.local", display_name="Sibling User")
+    root = Tenant(name="Root", slug="root")
+    child = Tenant(name="Child", slug="child", parent=root)
+    sibling = Tenant(name="Sibling", slug="sibling", parent=root)
+    db.add_all([
+        super_role, admin_role, manager_role, user_role,
+        super_user, root_admin, child_manager, child_user, sibling_user,
+        root, child, sibling,
+    ])
+    db.commit()
+
+    db.add_all([
+        UserTenantRole(user_id=super_user.id, tenant_id=root.id, role_id=super_role.id),
+        UserTenantRole(user_id=root_admin.id, tenant_id=root.id, role_id=admin_role.id),
+        UserTenantRole(user_id=child_manager.id, tenant_id=child.id, role_id=manager_role.id),
+        UserTenantRole(user_id=child_user.id, tenant_id=child.id, role_id=user_role.id),
+        UserTenantRole(user_id=sibling_user.id, tenant_id=sibling.id, role_id=user_role.id),
+        SupersetInstance(tenant_id=child.id, url="http://child.example", status=Status.active),
+        SupersetInstance(tenant_id=sibling.id, url="http://sibling.example", status=Status.active),
+    ])
+    db.commit()
+
+    ids = {
+        "super": super_user.id,
+        "root_admin": root_admin.id,
+        "child_manager": child_manager.id,
+        "child": child.id,
+        "sibling": sibling.id,
+    }
+
+    def override_get_db():
+        yield db
+
+    app.dependency_overrides[get_db] = override_get_db
+    client = TestClient(app)
+    return client, db, ids
+
+
+def teardown_client(db):
+    app.dependency_overrides.clear()
+    db.close()
+
+
+def test_list_endpoints_are_scoped_to_actor_tenant_hierarchy():
+    client, db, ids = build_scoped_client()
+    try:
+        headers = auth_headers(ids["child_manager"])
+
+        tenants = client.get("/api/v1/tenants", headers=headers).json()
+        assert [tenant["slug"] for tenant in tenants] == ["child"]
+
+        users = client.get("/api/v1/users", headers=headers).json()
+        user_emails = {user["email"] for user in users}
+        assert "child-manager@example.local" in user_emails
+        assert "child-user@example.local" in user_emails
+        assert "sibling-user@example.local" not in user_emails
+        assert "root-admin@example.local" not in user_emails
+
+        instances = client.get("/api/v1/instances", headers=headers).json()
+        assert [instance["tenant_id"] for instance in instances] == [ids["child"]]
+
+        assignments = client.get("/api/v1/role-assignments", headers=headers).json()
+        assert {assignment["tenant_id"] for assignment in assignments} == {ids["child"]}
+    finally:
+        teardown_client(db)
+
+
+def test_root_admin_list_endpoints_include_descendant_tenants():
+    client, db, ids = build_scoped_client()
+    try:
+        response = client.get("/api/v1/tenants", headers=auth_headers(ids["root_admin"]))
+        assert response.status_code == 200
+        assert {tenant["slug"] for tenant in response.json()} == {"root", "child", "sibling"}
+    finally:
+        teardown_client(db)
+
+
+def test_instance_health_requires_visible_instance_scope():
+    client, db, ids = build_scoped_client()
+    try:
+        sibling_instance = db.query(SupersetInstance).filter_by(tenant_id=ids["sibling"]).one()
+        response = client.get(
+            f"/api/v1/instances/{sibling_instance.id}/health",
+            headers=auth_headers(ids["child_manager"]),
+        )
+        assert response.status_code == 403
+    finally:
+        teardown_client(db)
+
+
+def test_superset_probe_endpoints_are_super_admin_only():
+    client, db, ids = build_scoped_client()
+    try:
+        response = client.post(
+            "/api/v1/superset/health",
+            headers=auth_headers(ids["child_manager"]),
+            json={"base_url": "http://arbitrary.example"},
+        )
+        assert response.status_code == 403
+    finally:
+        teardown_client(db)
