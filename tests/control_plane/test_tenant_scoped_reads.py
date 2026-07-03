@@ -6,7 +6,9 @@ from sqlalchemy.pool import StaticPool
 from src.control_plane.app.db.session import Base, get_db
 from src.control_plane.app.main import app
 from src.control_plane.app.models.entities import (
+    InstanceHealthCheck,
     PlatformRole,
+    Secret,
     Status,
     SupersetInstance,
     Tenant,
@@ -57,12 +59,24 @@ def build_scoped_client():
     ])
     db.commit()
 
+    child_instance = db.query(SupersetInstance).filter_by(tenant_id=child.id).one()
+    sibling_instance = db.query(SupersetInstance).filter_by(tenant_id=sibling.id).one()
+    db.add_all([
+        Secret(tenant_id=child.id, target_type="superset_instance", target_id=str(child_instance.id), name="child_admin", ciphertext="child-secret"),
+        Secret(tenant_id=sibling.id, target_type="superset_instance", target_id=str(sibling_instance.id), name="sibling_admin", ciphertext="sibling-secret"),
+        InstanceHealthCheck(instance_id=child_instance.id, tenant_id=child.id, status="ok", detail_json="{}"),
+        InstanceHealthCheck(instance_id=sibling_instance.id, tenant_id=sibling.id, status="ok", detail_json="{}"),
+    ])
+    db.commit()
+
     ids = {
         "super": super_user.id,
         "root_admin": root_admin.id,
         "child_manager": child_manager.id,
         "child": child.id,
         "sibling": sibling.id,
+        "child_instance": child_instance.id,
+        "sibling_instance": sibling_instance.id,
     }
 
     def override_get_db():
@@ -134,5 +148,53 @@ def test_superset_probe_endpoints_are_super_admin_only():
             json={"base_url": "http://arbitrary.example"},
         )
         assert response.status_code == 403
+    finally:
+        teardown_client(db)
+
+
+def test_secret_and_health_check_reads_are_scoped_to_visible_tenants():
+    client, db, ids = build_scoped_client()
+    try:
+        headers = auth_headers(ids["child_manager"])
+
+        secrets = client.get("/api/v1/secrets", headers=headers)
+        assert secrets.status_code == 200
+        assert [secret["name"] for secret in secrets.json()] == ["child_admin"]
+        assert "ciphertext" not in secrets.text
+        assert "sibling-secret" not in secrets.text
+
+        health_checks = client.get(
+            "/api/v1/instances/" + str(ids["child_instance"]) + "/health-checks",
+            headers=headers,
+        )
+        assert health_checks.status_code == 200
+        assert [check["tenant_id"] for check in health_checks.json()] == [ids["child"]]
+
+        sibling_health_checks = client.get(
+            "/api/v1/instances/" + str(ids["sibling_instance"]) + "/health-checks",
+            headers=headers,
+        )
+        assert sibling_health_checks.status_code == 403
+    finally:
+        teardown_client(db)
+
+
+def test_scoped_list_endpoints_support_limit_and_offset():
+    client, db, ids = build_scoped_client()
+    try:
+        response = client.get("/api/v1/tenants?limit=1&offset=1", headers=auth_headers(ids["root_admin"]))
+        assert response.status_code == 200
+        assert [tenant["slug"] for tenant in response.json()] == ["child"]
+
+        search = client.get("/api/v1/users?q=child-user", headers=auth_headers(ids["root_admin"]))
+        assert search.status_code == 200
+        assert [user["email"] for user in search.json()] == ["child-user@example.local"]
+
+        secret_search = client.get("/api/v1/secrets?q=child_admin", headers=auth_headers(ids["root_admin"]))
+        assert secret_search.status_code == 200
+        assert [secret["name"] for secret in secret_search.json()] == ["child_admin"]
+
+        invalid = client.get("/api/v1/instances?limit=0", headers=auth_headers(ids["root_admin"]))
+        assert invalid.status_code == 422
     finally:
         teardown_client(db)

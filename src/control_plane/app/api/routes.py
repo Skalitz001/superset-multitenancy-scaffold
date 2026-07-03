@@ -3,7 +3,8 @@ import re
 import logging
 import secrets as secret_gen
 import time
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
+from sqlalchemy import or_
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -113,6 +114,10 @@ def _require_global_super_admin(db: Session, actor: Actor) -> None:
         raise HTTPException(status_code=403, detail="Only Super Admin can use this operator endpoint")
 
 
+def _apply_pagination(query, limit: int, offset: int):
+    return query.offset(offset).limit(limit)
+
+
 def _require_instance_visible(db: Session, actor: Actor, instance: SupersetInstance, action: str) -> None:
     visible_tenant_ids = _visible_tenant_ids(db, actor)
     if visible_tenant_ids is not None and instance.tenant_id not in visible_tenant_ids:
@@ -137,10 +142,14 @@ def create_user(payload: UserCreate, db: Session = Depends(get_db), actor: Actor
 
 
 @router.get("/users", response_model=list[UserRead])
-def list_users(db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
+def list_users(q: str | None = Query(None, min_length=1, max_length=120), limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0), db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     visible_tenant_ids = _visible_tenant_ids(db, actor)
     if visible_tenant_ids is None:
-        return db.query(User).order_by(User.id).all()
+        query = db.query(User)
+        if q:
+            pattern = f"%{q}%"
+            query = query.filter(or_(User.email.ilike(pattern), User.display_name.ilike(pattern)))
+        return _apply_pagination(query.order_by(User.id), limit, offset).all()
     query = (
         db.query(User)
         .outerjoin(UserTenantRole, UserTenantRole.user_id == User.id)
@@ -148,7 +157,10 @@ def list_users(db: Session = Depends(get_db), actor: Actor = Depends(get_current
         .distinct()
         .order_by(User.id)
     )
-    return query.all()
+    if q:
+        pattern = f"%{q}%"
+        query = query.filter(or_(User.email.ilike(pattern), User.display_name.ilike(pattern)))
+    return _apply_pagination(query, limit, offset).all()
 
 
 @router.post("/tenants", response_model=TenantRead, status_code=201)
@@ -171,14 +183,17 @@ def create_tenant(payload: TenantCreate, db: Session = Depends(get_db), actor: A
 
 
 @router.get("/tenants", response_model=list[TenantRead])
-def list_tenants(db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
+def list_tenants(q: str | None = Query(None, min_length=1, max_length=120), limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0), db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     query = db.query(Tenant).filter(Tenant.status != Status.deleted)
     visible_tenant_ids = _visible_tenant_ids(db, actor)
     if visible_tenant_ids is not None:
         if not visible_tenant_ids:
             return []
         query = query.filter(Tenant.id.in_(visible_tenant_ids))
-    return query.order_by(Tenant.id).all()
+    if q:
+        pattern = f"%{q}%"
+        query = query.filter(or_(Tenant.name.ilike(pattern), Tenant.slug.ilike(pattern)))
+    return _apply_pagination(query.order_by(Tenant.id), limit, offset).all()
 
 
 @router.delete("/tenants/{tenant_id}", response_model=TenantRead)
@@ -241,14 +256,23 @@ def register_instance(payload: InstanceCreate, db: Session = Depends(get_db), ac
 
 
 @router.get("/instances", response_model=list[InstanceRead])
-def list_instances(db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
+def list_instances(q: str | None = Query(None, min_length=1, max_length=120), limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0), db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     query = db.query(SupersetInstance).filter(SupersetInstance.status != Status.deleted)
     visible_tenant_ids = _visible_tenant_ids(db, actor)
     if visible_tenant_ids is not None:
         if not visible_tenant_ids:
             return []
         query = query.filter(SupersetInstance.tenant_id.in_(visible_tenant_ids))
-    return query.order_by(SupersetInstance.id).all()
+    if q:
+        pattern = f"%{q}%"
+        query = query.filter(
+            or_(
+                SupersetInstance.url.ilike(pattern),
+                SupersetInstance.deployment_type.ilike(pattern),
+                SupersetInstance.version.ilike(pattern),
+            )
+        )
+    return _apply_pagination(query.order_by(SupersetInstance.id), limit, offset).all()
 
 
 @router.delete("/instances/{instance_id}", response_model=InstanceRead)
@@ -425,19 +449,17 @@ def record_instance_health_check(instance_id: int, db: Session = Depends(get_db)
 
 
 @router.get("/instances/{instance_id}/health-checks", response_model=list[InstanceHealthCheckRead])
-def list_instance_health_checks(instance_id: int, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
+def list_instance_health_checks(instance_id: int, limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0), db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     instance = db.get(SupersetInstance, instance_id)
     if not instance:
         raise HTTPException(status_code=404, detail="Instance not found")
-    if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
-        raise HTTPException(status_code=403, detail="Actor cannot view this instance")
-    return (
+    _require_instance_visible(db, actor, instance, "view")
+    query = (
         db.query(InstanceHealthCheck)
         .filter(InstanceHealthCheck.instance_id == instance.id)
         .order_by(InstanceHealthCheck.checked_at.desc())
-        .limit(50)
-        .all()
     )
+    return _apply_pagination(query, limit, offset).all()
 
 
 @router.get("/roles")
@@ -486,14 +508,23 @@ def assign_role(payload: RoleAssignmentCreate, db: Session = Depends(get_db), ac
 
 
 @router.get("/role-assignments", response_model=list[RoleAssignmentRead])
-def list_role_assignments(db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
+def list_role_assignments(q: str | None = Query(None, min_length=1, max_length=120), limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0), db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     query = db.query(UserTenantRole)
     visible_tenant_ids = _visible_tenant_ids(db, actor)
     if visible_tenant_ids is not None:
         if not visible_tenant_ids:
             return []
         query = query.filter(UserTenantRole.tenant_id.in_(visible_tenant_ids))
-    return query.order_by(UserTenantRole.id).all()
+    if q and q.isdigit():
+        value = int(q)
+        query = query.filter(
+            or_(
+                UserTenantRole.user_id == value,
+                UserTenantRole.tenant_id == value,
+                UserTenantRole.role_id == value,
+            )
+        )
+    return _apply_pagination(query.order_by(UserTenantRole.id), limit, offset).all()
 
 
 @router.delete("/role-assignments/{assignment_id}")
@@ -620,13 +651,17 @@ def superset_admin_probe(payload: SupersetAdminProbeRequest, db: Session = Depen
 
 
 @router.get("/secrets", response_model=list[SecretRead])
-def list_secrets(db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
-    if has_global_super_admin(db, actor.user_id):
-        return db.query(Secret).order_by(Secret.id.desc()).all()
-    visible_tenant_ids = [tenant.id for tenant in db.query(Tenant).all() if can_manage_tenant(db, actor.user_id, tenant.id, minimum_rank=ADMIN_RANK)]
-    if not visible_tenant_ids:
-        return []
-    return db.query(Secret).filter(Secret.tenant_id.in_(visible_tenant_ids)).order_by(Secret.id.desc()).all()
+def list_secrets(q: str | None = Query(None, min_length=1, max_length=120), limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0), db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
+    query = db.query(Secret)
+    visible_tenant_ids = _visible_tenant_ids(db, actor)
+    if visible_tenant_ids is not None:
+        if not visible_tenant_ids:
+            return []
+        query = query.filter(Secret.tenant_id.in_(visible_tenant_ids))
+    if q:
+        pattern = f"%{q}%"
+        query = query.filter(or_(Secret.name.ilike(pattern), Secret.target_type.ilike(pattern), Secret.target_id.ilike(pattern)))
+    return _apply_pagination(query.order_by(Secret.id.desc()), limit, offset).all()
 
 
 @router.post("/secrets/superset-admin", response_model=SecretRead, status_code=201)

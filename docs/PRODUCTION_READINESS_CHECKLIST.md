@@ -45,7 +45,7 @@ Value added: removes credential disclosure risk and enables key rotation.
 - [ ] Stop saving generated admin/user passwords unless there is a defined credential retrieval and expiration policy.
 - [ ] Add secret access audit events with actor, tenant, target, and purpose.
 - [ ] Redact credentials from API errors, logs, generated files, and audit payloads.
-- [ ] Add tests proving secret values are never returned by list/read endpoints.
+- [x] Add tests proving secret values are never returned by list/read endpoints.
 
 Relevant current surfaces:
 
@@ -102,11 +102,11 @@ Relevant current surfaces:
 
 Value added: prevents cross-tenant data exposure and limits blast radius.
 
-- [ ] Filter `/users`, `/tenants`, `/instances`, `/role-assignments`, `/secrets`, health, and asset reads by actor scope.
+- [x] Filter `/users`, `/tenants`, `/instances`, `/role-assignments`, `/secrets`, health, and asset reads by actor scope.
 - [ ] Split platform-operator APIs from tenant-admin APIs.
-- [ ] Restrict Superset probe endpoints to operator users or remove them from production.
+- [x] Restrict Superset probe endpoints to operator users or remove them from production.
 - [ ] Validate that requested users, tenants, roles, and instances belong to the same allowed scope.
-- [ ] Add pagination and search filters to list endpoints.
+- [x] Add pagination and search filters to list endpoints.
 - [ ] Add consistent error semantics that do not leak resource existence across tenant boundaries.
 - [ ] Add route-level tests for cross-tenant read and write denial.
 - [ ] Add OpenAPI tags/metadata marking public, tenant-admin, platform-admin, and service-only routes.
