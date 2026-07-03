@@ -164,13 +164,13 @@ Relevant current surfaces:
 
 Value added: creates a deployable artifact instead of a local Python process.
 
-- [ ] Add a control-plane Dockerfile.
-- [ ] Run as a non-root user.
-- [ ] Use a non-reload ASGI server command, for example `uvicorn` workers behind a process manager or `gunicorn` with Uvicorn workers.
-- [ ] Add `/healthz` and `/readyz` endpoints with database and dependency checks.
-- [ ] Add environment-specific config validation that fails startup on dev defaults.
+- [x] Add a control-plane Dockerfile.
+- [x] Run as a non-root user.
+- [x] Use a non-reload ASGI server command, for example `uvicorn` workers behind a process manager or `gunicorn` with Uvicorn workers.
+- [x] Add `/healthz` and `/readyz` endpoints with database and dependency checks.
+- [x] Add environment-specific config validation that fails startup on dev defaults.
 - [ ] Add dependency lock generation and vulnerability scanning.
-- [ ] Split runtime dependencies from test/dev dependencies.
+- [x] Split runtime dependencies from test/dev dependencies.
 - [ ] Add CI build, lint, type check, unit tests, and integration tests.
 - [ ] Add SBOM generation and image signing if required by the deployment environment.
 

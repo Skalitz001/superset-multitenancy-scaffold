@@ -1,12 +1,15 @@
 import logging
 from pathlib import Path
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
+
 
 from src.control_plane.app.api.routes import router
 from src.control_plane.app.core.config import get_settings
 from src.control_plane.app.core.logging import configure_logging
+from src.control_plane.app.db.session import engine
 from src.control_plane.app.provisioning.docker_provisioner import DockerProvisioner
 
 configure_logging()
@@ -27,6 +30,21 @@ app.include_router(router, prefix="/api/v1")
 
 static_dir = Path(__file__).resolve().parent / "static"
 app.mount("/static", StaticFiles(directory=static_dir), name="static")
+
+
+@app.get("/healthz", tags=["public"])
+def healthz():
+    return {"status": "ok"}
+
+
+@app.get("/readyz", tags=["public"])
+def readyz():
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("select 1"))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="database not ready") from exc
+    return {"status": "ready"}
 
 
 @app.get("/admin", include_in_schema=False)

@@ -2,7 +2,7 @@
 
 setup:
 	python3 -m venv .venv
-	. .venv/bin/activate && pip install -r requirements.txt
+	. .venv/bin/activate && pip install -r requirements-dev.txt
 
 run:
 	. .venv/bin/activate && uvicorn src.control_plane.app.main:app --reload --host 0.0.0.0 --port 8080
