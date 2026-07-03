@@ -36,6 +36,7 @@ def build_scoped_client():
     super_user = User(email="super@example.local", display_name="Super")
     root_admin = User(email="root-admin@example.local", display_name="Root Admin")
     child_manager = User(email="child-manager@example.local", display_name="Child Manager")
+    child_admin = User(email="child-admin@example.local", display_name="Child Admin")
     child_user = User(email="child-user@example.local", display_name="Child User")
     sibling_user = User(email="sibling-user@example.local", display_name="Sibling User")
     root = Tenant(name="Root", slug="root")
@@ -43,7 +44,7 @@ def build_scoped_client():
     sibling = Tenant(name="Sibling", slug="sibling", parent=root)
     db.add_all([
         super_role, admin_role, manager_role, user_role,
-        super_user, root_admin, child_manager, child_user, sibling_user,
+        super_user, root_admin, child_manager, child_admin, child_user, sibling_user,
         root, child, sibling,
     ])
     db.commit()
@@ -52,6 +53,7 @@ def build_scoped_client():
         UserTenantRole(user_id=super_user.id, tenant_id=root.id, role_id=super_role.id),
         UserTenantRole(user_id=root_admin.id, tenant_id=root.id, role_id=admin_role.id),
         UserTenantRole(user_id=child_manager.id, tenant_id=child.id, role_id=manager_role.id),
+        UserTenantRole(user_id=child_admin.id, tenant_id=child.id, role_id=admin_role.id),
         UserTenantRole(user_id=child_user.id, tenant_id=child.id, role_id=user_role.id),
         UserTenantRole(user_id=sibling_user.id, tenant_id=sibling.id, role_id=user_role.id),
         SupersetInstance(tenant_id=child.id, url="http://child.example", status=Status.active),
@@ -73,6 +75,10 @@ def build_scoped_client():
         "super": super_user.id,
         "root_admin": root_admin.id,
         "child_manager": child_manager.id,
+        "child_admin": child_admin.id,
+        "child_user": child_user.id,
+        "sibling_user": sibling_user.id,
+        "user_role": user_role.id,
         "child": child.id,
         "sibling": sibling.id,
         "child_instance": child_instance.id,
@@ -196,5 +202,45 @@ def test_scoped_list_endpoints_support_limit_and_offset():
 
         invalid = client.get("/api/v1/instances?limit=0", headers=auth_headers(ids["root_admin"]))
         assert invalid.status_code == 422
+    finally:
+        teardown_client(db)
+
+
+def test_write_routes_reject_cross_tenant_user_binding():
+    client, db, ids = build_scoped_client()
+    try:
+        headers = auth_headers(ids["child_admin"])
+        response = client.post(
+            "/api/v1/role-assignments",
+            headers=headers,
+            json={"user_id": ids["sibling_user"], "tenant_id": ids["child"], "role_id": ids["user_role"]},
+        )
+        assert response.status_code == 403
+
+        allowed = client.post(
+            "/api/v1/role-assignments",
+            headers=headers,
+            json={"user_id": ids["child_user"], "tenant_id": ids["child"], "role_id": ids["user_role"]},
+        )
+        assert allowed.status_code == 409
+    finally:
+        teardown_client(db)
+
+
+def test_issue_credentials_rejects_cross_tenant_user_binding_before_superset_login():
+    client, db, ids = build_scoped_client()
+    try:
+        response = client.post(
+            "/api/v1/superset/issue-credentials",
+            headers=auth_headers(ids["child_admin"]),
+            json={
+                "instance_id": ids["child_instance"],
+                "user_id": ids["sibling_user"],
+                "platform_role_id": ids["user_role"],
+                "superset_password": "GeneratedPass123!",
+                "superset_admin_password": "admin",
+            },
+        )
+        assert response.status_code == 403
     finally:
         teardown_client(db)

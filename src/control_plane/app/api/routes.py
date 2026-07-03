@@ -118,6 +118,23 @@ def _apply_pagination(query, limit: int, offset: int):
     return query.offset(offset).limit(limit)
 
 
+def _user_visible_tenant_ids(db: Session, user_id: int) -> set[int]:
+    rows = db.query(UserTenantRole.tenant_id).filter(UserTenantRole.user_id == user_id).all()
+    return {tenant_id for (tenant_id,) in rows}
+
+
+def _require_user_visible_for_binding(db: Session, actor: Actor, user: User, action: str) -> None:
+    if has_global_super_admin(db, actor.user_id):
+        return
+    actor_visible = _visible_tenant_ids(db, actor) or set()
+    user_visible = _user_visible_tenant_ids(db, user.id)
+    if actor_visible.intersection(user_visible):
+        return
+    if not user_visible:
+        return
+    raise HTTPException(status_code=403, detail=f"Actor cannot {action} this user")
+
+
 def _require_instance_visible(db: Session, actor: Actor, instance: SupersetInstance, action: str) -> None:
     visible_tenant_ids = _visible_tenant_ids(db, actor)
     if visible_tenant_ids is not None and instance.tenant_id not in visible_tenant_ids:
@@ -469,8 +486,10 @@ def list_roles(db: Session = Depends(get_db), actor: Actor = Depends(get_current
 
 @router.post("/role-assignments", response_model=RoleAssignmentRead, status_code=201)
 def assign_role(payload: RoleAssignmentCreate, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
-    if not db.get(User, payload.user_id):
+    user = db.get(User, payload.user_id)
+    if not user:
         raise HTTPException(status_code=404, detail="User not found")
+    _require_user_visible_for_binding(db, actor, user, "assign roles to")
     if not db.get(Tenant, payload.tenant_id):
         raise HTTPException(status_code=404, detail="Tenant not found")
     role = db.get(PlatformRole, payload.role_id)
@@ -837,6 +856,7 @@ def sync_user_to_superset(payload: SupersetUserSyncRequest, db: Session = Depend
     user = db.get(User, payload.user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+    _require_user_visible_for_binding(db, actor, user, "sync")
     platform_role = db.get(PlatformRole, payload.platform_role_id)
     if not platform_role:
         raise HTTPException(status_code=404, detail="Platform role not found")
@@ -898,6 +918,7 @@ def issue_superset_credentials(
     user = db.get(User, payload.user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+    _require_user_visible_for_binding(db, actor, user, "issue credentials for")
     platform_role = db.get(PlatformRole, payload.platform_role_id)
     if not platform_role:
         raise HTTPException(status_code=404, detail="Platform role not found")
