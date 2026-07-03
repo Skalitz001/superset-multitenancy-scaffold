@@ -28,6 +28,7 @@ def test_alembic_baseline_creates_complete_control_plane_schema(tmp_path, monkey
         "updated_at",
         "row_version",
     }
+    assert "key_version" in {column["name"] for column in inspector.get_columns("secrets")}
 
     indexes_by_table = {
         table: {index["name"] for index in inspector.get_indexes(table)}
@@ -43,6 +44,12 @@ def test_alembic_baseline_creates_complete_control_plane_schema(tmp_path, monkey
         for constraint in inspector.get_unique_constraints("user_tenant_roles")
     }
     assert "uq_user_tenant_roles_user_tenant_role" in unique_constraints
+
+    secret_unique_constraints = {
+        constraint["name"]
+        for constraint in inspector.get_unique_constraints("secrets")
+    }
+    assert "uq_secrets_target_name_version" in secret_unique_constraints
 
 
 def test_production_init_refuses_to_create_missing_schema(monkeypatch):

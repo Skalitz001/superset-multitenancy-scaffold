@@ -89,7 +89,7 @@ class SupersetInstance(Base):
 class Secret(Base):
     __tablename__ = "secrets"
     __table_args__ = (
-        UniqueConstraint("target_type", "target_id", "name", name="uq_secrets_target_name"),
+        UniqueConstraint("target_type", "target_id", "name", "key_version", name="uq_secrets_target_name_version"),
         Index("ix_secrets_tenant_target", "tenant_id", "target_type", "target_id"),
     )
 
@@ -99,6 +99,7 @@ class Secret(Base):
     target_id: Mapped[str] = mapped_column(String(120), index=True)
     name: Mapped[str] = mapped_column(String(120), index=True)
     ciphertext: Mapped[str] = mapped_column(Text)
+    key_version: Mapped[int] = mapped_column(Integer, default=1)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     rotated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

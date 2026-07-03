@@ -94,10 +94,11 @@ def upgrade() -> None:
         sa.Column("target_id", sa.String(length=120), nullable=False),
         sa.Column("name", sa.String(length=120), nullable=False),
         sa.Column("ciphertext", sa.Text(), nullable=False),
+        sa.Column("key_version", sa.Integer(), nullable=False),
         sa.Column("created_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=True),
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.Column("rotated_at", sa.DateTime(), nullable=True),
-        sa.UniqueConstraint("target_type", "target_id", "name", name="uq_secrets_target_name"),
+        sa.UniqueConstraint("target_type", "target_id", "name", "key_version", name="uq_secrets_target_name_version"),
     )
     op.create_index("ix_secrets_target_type", "secrets", ["target_type"])
     op.create_index("ix_secrets_target_id", "secrets", ["target_id"])

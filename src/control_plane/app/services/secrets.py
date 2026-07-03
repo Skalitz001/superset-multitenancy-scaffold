@@ -54,6 +54,20 @@ def decrypt_secret_value(token: str) -> str:
     return plaintext.decode("utf-8")
 
 
+def _next_secret_version(db: Session, *, target_type: str, target_id: str, name: str) -> int:
+    latest = (
+        db.query(Secret.key_version)
+        .filter(
+            Secret.target_type == target_type,
+            Secret.target_id == target_id,
+            Secret.name == name,
+        )
+        .order_by(Secret.key_version.desc())
+        .first()
+    )
+    return 1 if latest is None else latest[0] + 1
+
+
 def store_superset_admin_secret(
     db: Session,
     *,
@@ -63,11 +77,15 @@ def store_superset_admin_secret(
     provider: str,
     actor_user_id: int,
 ) -> Secret:
+    target_type = "superset_instance"
+    target_id = str(instance.id)
+    name = "superset_admin_credentials"
     secret = Secret(
         tenant_id=instance.tenant_id,
-        target_type="superset_instance",
-        target_id=str(instance.id),
-        name="superset_admin_credentials",
+        target_type=target_type,
+        target_id=target_id,
+        name=name,
+        key_version=_next_secret_version(db, target_type=target_type, target_id=target_id, name=name),
         ciphertext=encrypt_secret_value(f"{username}\n{provider}\n{password}"),
         created_by=actor_user_id,
         rotated_at=datetime.utcnow(),
@@ -97,11 +115,15 @@ def store_superset_user_secret(
     provider: str,
     actor_user_id: int,
 ) -> Secret:
+    target_type = "superset_instance_user"
+    target_id = f"{instance.id}:{user_id}:{username}"
+    name = "superset_user_credentials"
     secret = Secret(
         tenant_id=instance.tenant_id,
-        target_type="superset_instance_user",
-        target_id=f"{instance.id}:{user_id}:{username}",
-        name="superset_user_credentials",
+        target_type=target_type,
+        target_id=target_id,
+        name=name,
+        key_version=_next_secret_version(db, target_type=target_type, target_id=target_id, name=name),
         ciphertext=encrypt_secret_value(f"{username}\n{provider}\n{password}\n{instance.url}"),
         created_by=actor_user_id,
         rotated_at=datetime.utcnow(),

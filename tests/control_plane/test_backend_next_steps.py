@@ -69,6 +69,31 @@ def test_superset_admin_secret_is_stored_without_plaintext_response(mock_superse
 
 
 @mock.patch("src.control_plane.app.api.routes.SupersetClient")
+def test_superset_admin_secret_rotation_allocates_versions(mock_superset_client_class):
+    mock_superset_client_class.return_value.login.return_value = "token"
+    client, db, actor_id, instance_id = build_client()
+    try:
+        first = client.post(
+            "/api/v1/secrets/superset-admin",
+            headers=auth_headers(actor_id),
+            json={"instance_id": instance_id, "username": "admin", "password": "first", "provider": "db"},
+        )
+        second = client.post(
+            "/api/v1/secrets/superset-admin",
+            headers=auth_headers(actor_id),
+            json={"instance_id": instance_id, "username": "admin", "password": "second", "provider": "db"},
+        )
+
+        assert first.status_code == 201
+        assert second.status_code == 201
+        versions = [secret.key_version for secret in db.query(Secret).order_by(Secret.key_version).all()]
+        assert versions == [1, 2]
+    finally:
+        db.close()
+        app.dependency_overrides.clear()
+
+
+@mock.patch("src.control_plane.app.api.routes.SupersetClient")
 def test_superset_admin_secret_rejects_invalid_credentials(mock_superset_client_class):
     mock_superset_client_class.return_value.login.side_effect = SupersetClientError("401 Unauthorized")
     client, db, actor_id, instance_id = build_client()
