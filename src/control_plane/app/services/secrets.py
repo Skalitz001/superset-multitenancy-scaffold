@@ -7,6 +7,7 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
+from src.control_plane.app.core.alerting import emit_alert
 from src.control_plane.app.core.config import get_settings
 from src.control_plane.app.models.entities import Secret, SupersetInstance
 
@@ -99,10 +100,42 @@ def store_superset_admin_secret(
 def load_superset_admin_secret(db: Session, *, secret_id: int, instance: SupersetInstance) -> SupersetAdminSecret:
     secret = db.get(Secret, secret_id)
     if not secret:
+        emit_alert(
+            "secret_access_anomaly",
+            severity="critical",
+            summary="Superset admin secret lookup referenced a missing secret.",
+            secret_id=secret_id,
+            instance_id=instance.id,
+            tenant_id=instance.tenant_id,
+            reason="missing_secret",
+        )
         raise ValueError("Secret not found")
     if secret.target_type != "superset_instance" or secret.target_id != str(instance.id):
+        emit_alert(
+            "secret_access_anomaly",
+            severity="critical",
+            summary="Superset admin secret lookup attempted to use a secret outside the instance scope.",
+            secret_id=secret_id,
+            instance_id=instance.id,
+            tenant_id=instance.tenant_id,
+            secret_target_type=secret.target_type,
+            secret_target_id=secret.target_id,
+            reason="scope_mismatch",
+        )
         raise ValueError("Secret is not scoped to this Superset instance")
-    username, provider, password = decrypt_secret_value(secret.ciphertext).split("\n", 2)
+    try:
+        username, provider, password = decrypt_secret_value(secret.ciphertext).split("\n", 2)
+    except Exception:
+        emit_alert(
+            "secret_access_anomaly",
+            severity="critical",
+            summary="Superset admin secret could not be decrypted.",
+            secret_id=secret_id,
+            instance_id=instance.id,
+            tenant_id=instance.tenant_id,
+            reason="decrypt_failed",
+        )
+        raise
     return SupersetAdminSecret(username=username, provider=provider, password=password)
 
 def store_superset_user_secret(

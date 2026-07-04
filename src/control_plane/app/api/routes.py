@@ -11,6 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from src.control_plane.app.db.session import get_db, SessionLocal
+from src.control_plane.app.core.alerting import emit_alert
 from src.control_plane.app.core.config import get_settings
 from src.control_plane.app.core.metrics import metrics_registry
 from src.control_plane.app.core.request_context import get_request_id, reset_request_id, set_request_id
@@ -1574,10 +1575,22 @@ def _async_provision_task(
         except Exception:
             pass
     finally:
+        duration_seconds = time.monotonic() - started_at
         metrics_registry.observe_provisioning_duration(
             status=provisioning_status,
-            duration_seconds=time.monotonic() - started_at,
+            duration_seconds=duration_seconds,
         )
+        if provisioning_status != "active":
+            emit_alert(
+                "failed_provisioning",
+                severity="critical",
+                summary="Superset instance provisioning did not complete successfully.",
+                instance_id=instance_id,
+                tenant_slug=tenant_slug,
+                instance_slug=instance_slug,
+                provisioning_status=provisioning_status,
+                duration_seconds=round(duration_seconds, 6),
+            )
         if request_id_token is not None:
             reset_request_id(request_id_token)
         db.close()
@@ -1758,6 +1771,16 @@ def get_instance_containers(
     status_info = provisioner.get_containers_status(resource_slug)
 
     if status_info.get("status") == "error":
+        emit_alert(
+            "unhealthy_superset_instance",
+            severity="critical",
+            summary="Superset instance container status is unhealthy.",
+            instance_id=instance.id,
+            tenant_id=tenant.id,
+            instance_slug=resource_slug,
+            status=status_info.get("status"),
+            detail=status_info.get("error"),
+        )
         raise HTTPException(status_code=500, detail=status_info.get("error"))
 
     return status_info
