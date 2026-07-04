@@ -71,3 +71,23 @@ def test_request_id_header_is_generated_when_missing():
 
     assert response.status_code == 200
     assert response.headers["X-Request-ID"]
+
+
+def test_metrics_endpoint_exposes_request_and_database_gauges(monkeypatch):
+    from src.control_plane.app import main
+
+    monkeypatch.setattr(
+        main,
+        "_metrics_gauges",
+        lambda: [("control_plane_tenants_total", {"status": "active"}, 2)],
+    )
+    client = TestClient(app)
+    client.get("/healthz")
+
+    response = client.get("/metrics")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/plain")
+    assert "control_plane_http_requests_total" in response.text
+    assert "path=\"/healthz\"" in response.text
+    assert "control_plane_tenants_total{status=\"active\"} 2" in response.text

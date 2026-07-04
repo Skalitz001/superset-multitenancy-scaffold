@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from src.control_plane.app.db.session import get_db, SessionLocal
 from src.control_plane.app.core.config import get_settings
+from src.control_plane.app.core.metrics import metrics_registry
 from src.control_plane.app.core.request_context import get_request_id, reset_request_id, set_request_id
 from src.control_plane.app.integrations.superset_client import SupersetClient, SupersetClientError, SupersetCredentials
 from src.control_plane.app.models.entities import InstanceHealthCheck, PlatformRole, Secret, Status, SupersetInstance, Tenant, User, UserTenantRole
@@ -1510,6 +1511,8 @@ def _async_provision_task(
 ):
     """Background task to run DockerProvisioner and update SupersetInstance status."""
     request_id_token = set_request_id(request_id) if request_id else None
+    started_at = time.monotonic()
+    provisioning_status = "error"
     db = SessionLocal()
     try:
         provisioner = DockerProvisioner()
@@ -1556,8 +1559,10 @@ def _async_provision_task(
                     actor_user_id=actor_user_id
                 )
                 instance.status = Status.active
+                provisioning_status = "active"
             else:
                 instance.status = Status.suspended
+                provisioning_status = "suspended"
             db.commit()
     except Exception as exc:
         log.exception(f"Exception raised during provisioning of tenant: {tenant_slug}")
@@ -1569,6 +1574,10 @@ def _async_provision_task(
         except Exception:
             pass
     finally:
+        metrics_registry.observe_provisioning_duration(
+            status=provisioning_status,
+            duration_seconds=time.monotonic() - started_at,
+        )
         if request_id_token is not None:
             reset_request_id(request_id_token)
         db.close()

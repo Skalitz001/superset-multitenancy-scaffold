@@ -1,16 +1,19 @@
 import logging
+import time
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import text
+from sqlalchemy import func, text
 
 
 from src.control_plane.app.api.routes import router
 from src.control_plane.app.core.config import get_settings
 from src.control_plane.app.core.logging import configure_logging
+from src.control_plane.app.core.metrics import metrics_registry
 from src.control_plane.app.core.request_context import new_request_id, reset_request_id, set_request_id
-from src.control_plane.app.db.session import engine
+from src.control_plane.app.db.session import SessionLocal, engine
+from src.control_plane.app.models.entities import InstanceHealthCheck, SupersetInstance, Tenant
 from src.control_plane.app.provisioning.docker_provisioner import DockerProvisioner
 
 configure_logging()
@@ -33,16 +36,33 @@ static_dir = Path(__file__).resolve().parent / "static"
 app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
 
+def _route_path(request: Request) -> str:
+    route = request.scope.get("route")
+    return getattr(route, "path", request.url.path)
+
+
 @app.middleware("http")
 async def request_id_middleware(request: Request, call_next):
     request_id = request.headers.get("X-Request-ID") or new_request_id()
     token = set_request_id(request_id)
+    started_at = time.perf_counter()
+    status_code = 500
     try:
         response = await call_next(request)
+    except Exception:
+        raise
+    else:
+        status_code = response.status_code
+        response.headers["X-Request-ID"] = request_id
+        return response
     finally:
+        metrics_registry.observe_http_request(
+            method=request.method,
+            path=_route_path(request),
+            status_code=status_code,
+            duration_seconds=time.perf_counter() - started_at,
+        )
         reset_request_id(token)
-    response.headers["X-Request-ID"] = request_id
-    return response
 
 
 @app.get("/healthz", tags=["public"])
@@ -58,6 +78,26 @@ def readyz():
     except Exception as exc:
         raise HTTPException(status_code=503, detail="database not ready") from exc
     return {"status": "ready"}
+
+
+def _metrics_gauges() -> list[tuple[str, dict[str, str | int], int | float]]:
+    db = SessionLocal()
+    try:
+        gauges: list[tuple[str, dict[str, str | int], int | float]] = []
+        for status, count in db.query(Tenant.status, func.count(Tenant.id)).group_by(Tenant.status):
+            gauges.append(("control_plane_tenants_total", {"status": status.value}, count))
+        for status, count in db.query(SupersetInstance.status, func.count(SupersetInstance.id)).group_by(SupersetInstance.status):
+            gauges.append(("control_plane_superset_instances_total", {"status": status.value}, count))
+        for status, count in db.query(InstanceHealthCheck.status, func.count(InstanceHealthCheck.id)).group_by(InstanceHealthCheck.status):
+            gauges.append(("control_plane_superset_health_checks_total", {"status": status}, count))
+        return gauges
+    finally:
+        db.close()
+
+
+@app.get("/metrics", include_in_schema=False)
+def metrics():
+    return Response(metrics_registry.render(_metrics_gauges()), media_type="text/plain; version=0.0.4; charset=utf-8")
 
 
 @app.get("/admin", include_in_schema=False)

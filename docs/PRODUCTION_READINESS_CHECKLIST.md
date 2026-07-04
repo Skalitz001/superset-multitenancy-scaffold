@@ -243,7 +243,7 @@ Value added: lets operators detect failures and prove who changed what.
 - [x] Emit structured logs to stdout for central log collection.
 - [x] Add request IDs and propagate them to API responses and Superset calls.
 - [x] Propagate request/correlation IDs into provisioning jobs.
-- [ ] Add metrics for API latency, errors, provisioning duration, lifecycle state counts, tenant count, and Superset health.
+- [x] Add metrics for API latency, errors, provisioning duration, lifecycle state counts, tenant count, and Superset health.
 - [ ] Add traces for control-plane to Superset calls.
 - [ ] Add alerting for failed provisioning, unhealthy instances, repeated auth failures, and secret access anomalies.
 - [ ] Make audit events append-only from the application perspective.

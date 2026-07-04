@@ -104,6 +104,11 @@ def test_provision_instance_success(mock_store_secret, mock_docker_provisioner_c
         audit_payload = json.loads(event.payload_json)
         assert audit_payload["correlation_id"] == "req-provision-123"
 
+        from src.control_plane.app.core.metrics import metrics_registry
+
+        metrics_text = metrics_registry.render()
+        assert "control_plane_provisioning_duration_seconds_count{status=\"active\"}" in metrics_text
+
 
 @mock.patch("src.control_plane.app.api.routes.DockerProvisioner")
 def test_provision_instance_port_and_redis_auto_allocation(mock_docker_provisioner_class):
