@@ -73,7 +73,12 @@ def test_provision_instance_success(mock_store_secret, mock_docker_provisioner_c
          
         response = client.post(
             "/api/v1/instances/provision",
-            headers={**auth_headers(actor_id), "X-Request-ID": "req-provision-123"},
+            headers={
+                **auth_headers(actor_id),
+                "X-Request-ID": "req-provision-123",
+                "X-Forwarded-For": "203.0.113.10",
+                "User-Agent": "control-plane-test",
+            },
             json={"tenant_id": tenant_id, "deployment_type": "docker", "port": 8089, "redis_db": 1, "superset_admin_password": "provided-admin-pw"}
         )
         assert response.status_code == 201
@@ -103,6 +108,8 @@ def test_provision_instance_success(mock_store_secret, mock_docker_provisioner_c
         event = db.query(AuditEvent).filter(AuditEvent.action == "instance.provisioning_started").one()
         audit_payload = json.loads(event.payload_json)
         assert audit_payload["correlation_id"] == "req-provision-123"
+        assert audit_payload["source_ip"] == "203.0.113.10"
+        assert audit_payload["user_agent"] == "control-plane-test"
 
         from src.control_plane.app.core.metrics import metrics_registry
 

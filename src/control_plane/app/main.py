@@ -11,7 +11,7 @@ from src.control_plane.app.api.routes import router
 from src.control_plane.app.core.config import get_settings
 from src.control_plane.app.core.logging import configure_logging
 from src.control_plane.app.core.metrics import metrics_registry
-from src.control_plane.app.core.request_context import new_request_id, reset_request_id, set_request_id
+from src.control_plane.app.core.request_context import new_request_id, reset_request_id, reset_request_metadata, set_request_id, set_request_metadata
 from src.control_plane.app.db.session import SessionLocal, engine
 from src.control_plane.app.models.entities import InstanceHealthCheck, SupersetInstance, Tenant
 from src.control_plane.app.provisioning.docker_provisioner import DockerProvisioner
@@ -41,10 +41,21 @@ def _route_path(request: Request) -> str:
     return getattr(route, "path", request.url.path)
 
 
+def _source_ip(request: Request) -> str | None:
+    forwarded_for = request.headers.get("X-Forwarded-For", "").split(",", 1)[0].strip()
+    if forwarded_for:
+        return forwarded_for
+    return request.client.host if request.client else None
+
+
 @app.middleware("http")
 async def request_id_middleware(request: Request, call_next):
     request_id = request.headers.get("X-Request-ID") or new_request_id()
     token = set_request_id(request_id)
+    metadata_token = set_request_metadata(
+        source_ip=_source_ip(request),
+        user_agent=request.headers.get("User-Agent"),
+    )
     started_at = time.perf_counter()
     status_code = 500
     try:
@@ -62,6 +73,7 @@ async def request_id_middleware(request: Request, call_next):
             status_code=status_code,
             duration_seconds=time.perf_counter() - started_at,
         )
+        reset_request_metadata(metadata_token)
         reset_request_id(token)
 
 

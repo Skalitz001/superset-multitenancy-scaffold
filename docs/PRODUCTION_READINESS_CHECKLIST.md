@@ -247,7 +247,7 @@ Value added: lets operators detect failures and prove who changed what.
 - [ ] Add traces for control-plane to Superset calls.
 - [ ] Add alerting for failed provisioning, unhealthy instances, repeated auth failures, and secret access anomalies.
 - [ ] Make audit events append-only from the application perspective.
-- [ ] Include actor, tenant, target, correlation ID, source IP, and user agent in audit events.
+- [x] Include actor, tenant, target, correlation ID, source IP, and user agent in audit events.
 - [ ] Add retention policy for operational logs and audit events.
 
 Relevant current surfaces:
