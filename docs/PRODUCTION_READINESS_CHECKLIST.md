@@ -241,7 +241,8 @@ Relevant current surfaces:
 Value added: lets operators detect failures and prove who changed what.
 
 - [ ] Emit structured logs to stdout for central log collection.
-- [ ] Add request IDs and propagate them to Superset calls and provisioning jobs.
+- [x] Add request IDs and propagate them to API responses and Superset calls.
+- [ ] Propagate request/correlation IDs into provisioning jobs.
 - [ ] Add metrics for API latency, errors, provisioning duration, lifecycle state counts, tenant count, and Superset health.
 - [ ] Add traces for control-plane to Superset calls.
 - [ ] Add alerting for failed provisioning, unhealthy instances, repeated auth failures, and secret access anomalies.

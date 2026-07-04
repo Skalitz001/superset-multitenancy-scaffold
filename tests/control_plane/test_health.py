@@ -55,3 +55,19 @@ def test_readyz_returns_503_when_database_unavailable(monkeypatch):
     client = TestClient(app)
     response = client.get("/readyz")
     assert response.status_code == 503
+
+
+def test_request_id_header_is_echoed():
+    client = TestClient(app)
+    response = client.get("/healthz", headers={"X-Request-ID": "req-test-123"})
+
+    assert response.status_code == 200
+    assert response.headers["X-Request-ID"] == "req-test-123"
+
+
+def test_request_id_header_is_generated_when_missing():
+    client = TestClient(app)
+    response = client.get("/healthz")
+
+    assert response.status_code == 200
+    assert response.headers["X-Request-ID"]

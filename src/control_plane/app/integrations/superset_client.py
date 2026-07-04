@@ -4,6 +4,8 @@ from typing import Any
 
 import httpx
 
+from src.control_plane.app.core.request_context import request_id_headers
+
 log = logging.getLogger("control_plane.superset_client")
 
 
@@ -65,7 +67,7 @@ class SupersetClient:
 
     def csrf_token(self, access_token: str) -> str:
         url = f"{self.base_url}/api/v1/security/csrf_token/"
-        headers = {"Authorization": f"Bearer {access_token}"}
+        headers = {"Authorization": f"Bearer {access_token}", **request_id_headers()}
         try:
             response = httpx.get(url, headers=headers, timeout=self.timeout)
             response.raise_for_status()
@@ -247,7 +249,7 @@ class SupersetClient:
 
     def authenticated_get(self, access_token: str, path: str) -> dict[str, Any]:
         url = f"{self.base_url}{path}"
-        headers = {"Authorization": f"Bearer {access_token}"}
+        headers = {"Authorization": f"Bearer {access_token}", **request_id_headers()}
         try:
             response = httpx.get(url, headers=headers, timeout=self.timeout)
             response.raise_for_status()
@@ -268,6 +270,7 @@ class SupersetClient:
             "Authorization": f"Bearer {access_token}",
             "X-CSRFToken": csrf_token,
             "Content-Type": "application/json",
+            **request_id_headers(),
         }
         try:
             request = httpx.post if method == "post" else httpx.put
