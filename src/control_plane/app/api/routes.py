@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from src.control_plane.app.db.session import get_db, SessionLocal
 from src.control_plane.app.core.config import get_settings
+from src.control_plane.app.core.request_context import get_request_id, reset_request_id, set_request_id
 from src.control_plane.app.integrations.superset_client import SupersetClient, SupersetClientError, SupersetCredentials
 from src.control_plane.app.models.entities import InstanceHealthCheck, PlatformRole, Secret, Status, SupersetInstance, Tenant, User, UserTenantRole
 from src.control_plane.app.provisioning.docker_provisioner import DockerProvisioner
@@ -1505,8 +1506,10 @@ def _async_provision_task(
     admin_username: str = "admin",
     admin_password: str | None = None,
     admin_provider: str = "db",
+    request_id: str | None = None,
 ):
     """Background task to run DockerProvisioner and update SupersetInstance status."""
+    request_id_token = set_request_id(request_id) if request_id else None
     db = SessionLocal()
     try:
         provisioner = DockerProvisioner()
@@ -1566,6 +1569,8 @@ def _async_provision_task(
         except Exception:
             pass
     finally:
+        if request_id_token is not None:
+            reset_request_id(request_id_token)
         db.close()
 
 
@@ -1638,6 +1643,7 @@ def provision_instance(
     instance.metadata_db_ref = _metadata_db_ref_for_slug(resource_slug)
     db.commit()
     db.refresh(instance)
+    request_id = get_request_id()
 
     record_audit_event(
         db,
@@ -1646,7 +1652,14 @@ def provision_instance(
         target_id=instance.id,
         actor_user_id=actor.user_id,
         tenant_id=tenant.id,
-        payload={"url": instance.url, "port": port, "redis_db": redis_db, "instance_slug": resource_slug, "admin_username": payload.superset_admin_username}
+        payload={
+            "url": instance.url,
+            "port": port,
+            "redis_db": redis_db,
+            "instance_slug": resource_slug,
+            "admin_username": payload.superset_admin_username,
+            "correlation_id": request_id,
+        }
     )
 
     # Trigger the DockerProvisioner's provision method asynchronously using FastAPI's BackgroundTasks.
@@ -1661,6 +1674,7 @@ def provision_instance(
         admin_username=payload.superset_admin_username,
         admin_password=payload.superset_admin_password,
         admin_provider=payload.superset_admin_provider,
+        request_id=request_id,
     )
 
     return instance

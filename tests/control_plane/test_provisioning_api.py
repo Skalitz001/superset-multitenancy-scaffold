@@ -7,6 +7,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from src.control_plane.app.core.config import Settings
+from src.control_plane.app.core.request_context import get_request_id
 from src.control_plane.app.db.session import Base, get_db
 from src.control_plane.app.main import app
 from src.control_plane.app.models.entities import AuditEvent, PlatformRole, Secret, SupersetInstance, Tenant, User, UserTenantRole, Status
@@ -47,14 +48,18 @@ def auth_headers(actor_id: int):
 def test_provision_instance_success(mock_store_secret, mock_docker_provisioner_class, tmp_path):
     mock_provisioner = mock.Mock()
     mock_docker_provisioner_class.return_value = mock_provisioner
-    mock_provisioner.provision.return_value = {
-        "compose_file": "mock_compose",
-        "config_file": "mock_config",
-        "metadata_db": "superset_tenant_a",
-        "superset_secret_key": "secret",
-        "admin_password": "provided-admin-pw",
-        "url": "http://localhost:8089"
-    }
+    def provision_side_effect(**kwargs):
+        assert get_request_id() == "req-provision-123"
+        return {
+            "compose_file": "mock_compose",
+            "config_file": "mock_config",
+            "metadata_db": "superset_tenant_a",
+            "superset_secret_key": "secret",
+            "admin_password": "provided-admin-pw",
+            "url": "http://localhost:8089",
+        }
+
+    mock_provisioner.provision.side_effect = provision_side_effect
     mock_provisioner.get_containers_status.return_value = {"status": "active", "containers": {}}
 
     client, db, actor_id, tenant_id = build_client()
@@ -68,7 +73,7 @@ def test_provision_instance_success(mock_store_secret, mock_docker_provisioner_c
          
         response = client.post(
             "/api/v1/instances/provision",
-            headers=auth_headers(actor_id),
+            headers={**auth_headers(actor_id), "X-Request-ID": "req-provision-123"},
             json={"tenant_id": tenant_id, "deployment_type": "docker", "port": 8089, "redis_db": 1, "superset_admin_password": "provided-admin-pw"}
         )
         assert response.status_code == 201
@@ -94,6 +99,10 @@ def test_provision_instance_success(mock_store_secret, mock_docker_provisioner_c
         _, kwargs = mock_store_secret.call_args
         assert kwargs["username"] == "admin"
         assert kwargs["password"] == "provided-admin-pw"
+
+        event = db.query(AuditEvent).filter(AuditEvent.action == "instance.provisioning_started").one()
+        audit_payload = json.loads(event.payload_json)
+        assert audit_payload["correlation_id"] == "req-provision-123"
 
 
 @mock.patch("src.control_plane.app.api.routes.DockerProvisioner")
