@@ -224,11 +224,11 @@ exfiltration path.
 - [x] Reject localhost, link-local, and metadata service targets unless explicitly allowed.
 - [ ] Reject internal control-plane targets unless explicitly allowed.
 - [ ] Store data-source credentials through Superset's encrypted extra mechanism or managed secrets.
-- [ ] Add policy checks for who can create databases, datasets, charts, and dashboards.
-- [ ] Add audit fields for created/updated Superset asset IDs.
-- [ ] Disable CTAS/CVAS/DML by default unless a tenant policy allows them.
+- [x] Add policy checks for who can create databases, datasets, charts, and dashboards.
+- [x] Add audit fields for created/updated Superset asset IDs.
+- [x] Disable CTAS/CVAS/DML by default unless a tenant policy allows them.
 - [x] Add tests for forbidden URI schemes and forbidden hosts.
-- [ ] Add tests for cross-tenant asset access.
+- [x] Add tests for cross-tenant asset access.
 
 Relevant current surfaces:
 

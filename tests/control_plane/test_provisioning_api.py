@@ -9,7 +9,7 @@ from sqlalchemy.pool import StaticPool
 from src.control_plane.app.core.config import Settings
 from src.control_plane.app.db.session import Base, get_db
 from src.control_plane.app.main import app
-from src.control_plane.app.models.entities import PlatformRole, Secret, SupersetInstance, Tenant, User, UserTenantRole, Status
+from src.control_plane.app.models.entities import AuditEvent, PlatformRole, Secret, SupersetInstance, Tenant, User, UserTenantRole, Status
 from src.control_plane.app.security.auth import Actor
 from src.control_plane.app.services.secrets import decrypt_secret_value, store_superset_admin_secret
 
@@ -890,6 +890,133 @@ def test_create_superset_database_enforces_configured_host_allowlist(mock_login,
     assert response.status_code == 422
     assert response.json()["detail"] == "Data source host is not in the allowlist"
     mock_login.assert_not_called()
+
+
+@mock.patch("src.control_plane.app.api.routes.login_to_superset_admin")
+@pytest.mark.parametrize(
+    ("path", "payload"),
+    [
+        (
+            "/api/v1/superset/databases",
+            {
+                "database_name": "Tenant A Source",
+                "sqlalchemy_uri": "postgresql+psycopg2://user:pass@warehouse.example.com:5432/app",
+                "expose_in_sqllab": True,
+            },
+        ),
+        ("/api/v1/superset/datasets", {"database_id": 7, "table_name": "orders"}),
+        ("/api/v1/superset/charts", {"slice_name": "Orders", "datasource_id": 11}),
+    ],
+)
+def test_create_superset_assets_rejects_cross_tenant_actor(mock_login, path, payload):
+    client, db, _actor_id, tenant_id = build_client()
+    admin_role = PlatformRole(name="Admin", description="", level_rank=80)
+    sibling_actor = User(email="sibling-admin@example.local", display_name="Sibling Admin")
+    sibling_tenant = Tenant(name="Sibling", slug="sibling")
+    instance = SupersetInstance(
+        tenant_id=tenant_id,
+        url="http://localhost:8093",
+        deployment_type="docker",
+        status=Status.active,
+    )
+    db.add_all([admin_role, sibling_actor, sibling_tenant, instance])
+    db.commit()
+    db.add(UserTenantRole(user_id=sibling_actor.id, tenant_id=sibling_tenant.id, role_id=admin_role.id))
+    db.commit()
+
+    response = client.post(
+        path,
+        headers=auth_headers(sibling_actor.id),
+        json={"instance_id": instance.id, "superset_admin_password": "adminpw", **payload},
+    )
+
+    assert response.status_code == 403
+    mock_login.assert_not_called()
+
+
+@mock.patch("src.control_plane.app.api.routes.login_to_superset_admin")
+def test_create_superset_assets_record_structured_audit_payloads(mock_login):
+    client, db, actor_id, tenant_id = build_client()
+    instance = SupersetInstance(
+        tenant_id=tenant_id,
+        url="http://localhost:8093",
+        deployment_type="docker",
+        status=Status.active,
+    )
+    db.add(instance)
+    db.commit()
+    db.refresh(instance)
+
+    superset_client = mock.Mock()
+    superset_client.create_database.return_value = {"id": 7, "database_name": "Warehouse"}
+    superset_client.create_dataset.return_value = {"id": 11, "table_name": "orders"}
+    superset_client.create_chart.return_value = {"id": 13, "slice_name": "Orders"}
+    mock_login.return_value = (superset_client, "access-token", "csrf-token")
+
+    database_response = client.post(
+        "/api/v1/superset/databases",
+        headers=auth_headers(actor_id),
+        json={
+            "instance_id": instance.id,
+            "superset_admin_password": "adminpw",
+            "database_name": "Warehouse",
+            "sqlalchemy_uri": "postgresql+psycopg2://user:pass@warehouse.example.com:5432/app",
+            "expose_in_sqllab": False,
+        },
+    )
+    dataset_response = client.post(
+        "/api/v1/superset/datasets",
+        headers=auth_headers(actor_id),
+        json={
+            "instance_id": instance.id,
+            "superset_admin_password": "adminpw",
+            "database_id": 7,
+            "table_name": "orders",
+            "schema_name": "mart",
+            "sql": "select * from mart.orders",
+        },
+    )
+    chart_response = client.post(
+        "/api/v1/superset/charts",
+        headers=auth_headers(actor_id),
+        json={
+            "instance_id": instance.id,
+            "superset_admin_password": "adminpw",
+            "slice_name": "Orders",
+            "datasource_id": 11,
+            "datasource_type": "table",
+            "viz_type": "table",
+            "dashboards": [3],
+        },
+    )
+
+    assert database_response.status_code == 201
+    assert dataset_response.status_code == 201
+    assert chart_response.status_code == 201
+
+    events = {event.action: event for event in db.query(AuditEvent).all()}
+    database_payload = json.loads(events["superset.database_created"].payload_json)
+    dataset_payload = json.loads(events["superset.dataset_created"].payload_json)
+    chart_payload = json.loads(events["superset.chart_created"].payload_json)
+
+    assert database_payload["instance_id"] == instance.id
+    assert database_payload["superset_database_id"] == 7
+    assert database_payload["database_name"] == "Warehouse"
+    assert database_payload["expose_in_sqllab"] is False
+    assert database_payload["result"] == {"id": 7, "database_name": "Warehouse"}
+
+    assert dataset_payload["instance_id"] == instance.id
+    assert dataset_payload["superset_dataset_id"] == 11
+    assert dataset_payload["database_id"] == 7
+    assert dataset_payload["table_name"] == "orders"
+    assert dataset_payload["schema_name"] == "mart"
+    assert dataset_payload["uses_virtual_sql"] is True
+
+    assert chart_payload["instance_id"] == instance.id
+    assert chart_payload["superset_chart_id"] == 13
+    assert chart_payload["slice_name"] == "Orders"
+    assert chart_payload["datasource_id"] == 11
+    assert chart_payload["dashboard_ids"] == [3]
 
 
 @mock.patch("src.control_plane.app.api.routes.login_to_superset_admin")

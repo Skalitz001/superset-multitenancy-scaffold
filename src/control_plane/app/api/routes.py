@@ -1257,7 +1257,21 @@ def create_superset_database(payload: SupersetDatabaseCreate, db: Session = Depe
         )
     except SupersetClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    record_audit_event(db, action="superset.database_created", target_type="superset_database", target_id=result.get("id"), actor_user_id=actor.user_id, tenant_id=instance.tenant_id, payload=result)
+    record_audit_event(
+        db,
+        action="superset.database_created",
+        target_type="superset_database",
+        target_id=result.get("id"),
+        actor_user_id=actor.user_id,
+        tenant_id=instance.tenant_id,
+        payload={
+            "instance_id": instance.id,
+            "superset_database_id": result.get("id"),
+            "database_name": payload.database_name,
+            "expose_in_sqllab": payload.expose_in_sqllab,
+            "result": result,
+        },
+    )
     return {"instance_id": instance.id, "result": result}
 
 
@@ -1280,7 +1294,23 @@ def create_superset_dataset(payload: SupersetDatasetCreate, db: Session = Depend
         )
     except SupersetClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    record_audit_event(db, action="superset.dataset_created", target_type="superset_dataset", target_id=result.get("id"), actor_user_id=actor.user_id, tenant_id=instance.tenant_id, payload=result)
+    record_audit_event(
+        db,
+        action="superset.dataset_created",
+        target_type="superset_dataset",
+        target_id=result.get("id"),
+        actor_user_id=actor.user_id,
+        tenant_id=instance.tenant_id,
+        payload={
+            "instance_id": instance.id,
+            "superset_dataset_id": result.get("id"),
+            "database_id": payload.database_id,
+            "table_name": payload.table_name,
+            "schema_name": payload.schema_name,
+            "uses_virtual_sql": bool(payload.sql),
+            "result": result,
+        },
+    )
     return {"instance_id": instance.id, "result": result}
 
 
@@ -1305,7 +1335,24 @@ def create_superset_chart(payload: SupersetChartCreate, db: Session = Depends(ge
         )
     except SupersetClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    record_audit_event(db, action="superset.chart_created", target_type="superset_chart", target_id=result.get("id"), actor_user_id=actor.user_id, tenant_id=instance.tenant_id, payload=result)
+    record_audit_event(
+        db,
+        action="superset.chart_created",
+        target_type="superset_chart",
+        target_id=result.get("id"),
+        actor_user_id=actor.user_id,
+        tenant_id=instance.tenant_id,
+        payload={
+            "instance_id": instance.id,
+            "superset_chart_id": result.get("id"),
+            "slice_name": payload.slice_name,
+            "datasource_id": payload.datasource_id,
+            "datasource_type": payload.datasource_type,
+            "viz_type": payload.viz_type,
+            "dashboard_ids": payload.dashboards or [],
+            "result": result,
+        },
+    )
     return {"instance_id": instance.id, "result": result}
 
 
