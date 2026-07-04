@@ -306,14 +306,14 @@ Relevant current surfaces:
 
 Value added: makes production support repeatable.
 
-- [ ] Document environment variables and mark secret vs non-secret values.
-- [ ] Document supported deployment modes and explicitly mark local Docker Compose as dev-only.
-- [ ] Document tenant provisioning, suspension, deprovisioning, and restore workflows.
-- [ ] Document Superset image build and version upgrade flow.
-- [ ] Document DB migration process and rollback policy.
-- [ ] Document incident response for secret leak, tenant data leak, failed provisioning, and Superset outage.
-- [ ] Document SLOs, alerts, dashboards, and escalation paths.
-- [ ] Keep stale local MVP docs separate from production docs.
+- [x] Document environment variables and mark secret vs non-secret values.
+- [x] Document supported deployment modes and explicitly mark local Docker Compose as dev-only.
+- [x] Document tenant provisioning, suspension, deprovisioning, and restore workflows.
+- [x] Document Superset image build and version upgrade flow.
+- [x] Document DB migration process and rollback policy.
+- [x] Document incident response for secret leak, tenant data leak, failed provisioning, and Superset outage.
+- [x] Document SLOs, alerts, dashboards, and escalation paths.
+- [x] Keep stale local MVP docs separate from production docs.
 
 ## 17. Kubernetes/Helm Migration (P3, Last)
 
