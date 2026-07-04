@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     tenant_database_password: str = "superset"
     tenant_redis_host: str = "superset-redis-1"
     tenant_redis_port: str = "6379"
+    allowed_data_source_hosts: str = ""
     base_superset_auto_start: bool = True
     base_superset_compose_dir: str = "/home/desktop/superset"
     base_superset_compose_file: str = "docker-compose.yml"

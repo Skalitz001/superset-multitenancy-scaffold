@@ -3,12 +3,15 @@ import re
 import logging
 import secrets as secret_gen
 import time
+from ipaddress import ip_address
+from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
 from sqlalchemy import or_
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from src.control_plane.app.db.session import get_db, SessionLocal
+from src.control_plane.app.core.config import get_settings
 from src.control_plane.app.integrations.superset_client import SupersetClient, SupersetClientError, SupersetCredentials
 from src.control_plane.app.models.entities import InstanceHealthCheck, PlatformRole, Secret, Status, SupersetInstance, Tenant, User, UserTenantRole
 from src.control_plane.app.provisioning.docker_provisioner import DockerProvisioner
@@ -55,6 +58,33 @@ from src.control_plane.app.services.superset_sync import BASE_ROLE_BY_PLATFORM_R
 
 router = APIRouter()
 log = logging.getLogger("control_plane.api")
+
+ALLOWED_DATA_SOURCE_SCHEMES = {
+    "postgresql",
+    "postgresql+psycopg",
+    "postgresql+psycopg2",
+    "mysql",
+    "mysql+pymysql",
+    "mssql",
+    "mssql+pymssql",
+    "mssql+pyodbc",
+    "oracle",
+    "oracle+cx_oracle",
+    "redshift",
+    "snowflake",
+    "bigquery",
+    "trino",
+    "presto",
+}
+BLOCKED_DATA_SOURCE_HOSTS = {
+    "localhost",
+    "ip6-localhost",
+    "metadata.google.internal",
+}
+BLOCKED_DATA_SOURCE_IPS = {
+    "169.254.169.254",
+    "100.100.100.200",
+}
 
 
 def _metadata_db_ref_for_slug(resource_slug: str) -> str:
@@ -116,6 +146,44 @@ def _require_global_super_admin(db: Session, actor: Actor) -> None:
 
 def _apply_pagination(query, limit: int, offset: int):
     return query.offset(offset).limit(limit)
+
+
+def _configured_data_source_hosts() -> set[str]:
+    raw_hosts = get_settings().allowed_data_source_hosts
+    return {host.strip().lower() for host in raw_hosts.split(",") if host.strip()}
+
+
+def _validate_data_source_uri(sqlalchemy_uri: str) -> None:
+    parsed = urlsplit(sqlalchemy_uri)
+    if not parsed.scheme or parsed.scheme.lower() not in ALLOWED_DATA_SOURCE_SCHEMES:
+        raise HTTPException(status_code=422, detail="Unsupported data source URI scheme")
+
+    hostname = parsed.hostname
+    if not hostname:
+        raise HTTPException(status_code=422, detail="Data source URI must include a hostname")
+
+    normalized_host = hostname.rstrip(".").lower()
+    if normalized_host in BLOCKED_DATA_SOURCE_HOSTS:
+        raise HTTPException(status_code=422, detail="Data source host is not allowed")
+
+    try:
+        host_ip = ip_address(normalized_host)
+    except ValueError:
+        host_ip = None
+    if host_ip:
+        if (
+            host_ip.is_loopback
+            or host_ip.is_link_local
+            or host_ip.is_unspecified
+            or host_ip.is_multicast
+            or host_ip.is_reserved
+            or str(host_ip) in BLOCKED_DATA_SOURCE_IPS
+        ):
+            raise HTTPException(status_code=422, detail="Data source host is not allowed")
+
+    allowed_hosts = _configured_data_source_hosts()
+    if allowed_hosts and normalized_host not in allowed_hosts:
+        raise HTTPException(status_code=422, detail="Data source host is not in the allowlist")
 
 
 def _user_visible_tenant_ids(db: Session, user_id: int) -> set[int]:
@@ -1177,6 +1245,7 @@ def create_superset_database(payload: SupersetDatabaseCreate, db: Session = Depe
         raise HTTPException(status_code=404, detail="Instance not found")
     if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot create databases for this instance")
+    _validate_data_source_uri(payload.sqlalchemy_uri)
     try:
         client, access_token, csrf_token = login_to_superset_admin(db, instance, payload)
         result = client.create_database(

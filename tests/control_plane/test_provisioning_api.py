@@ -6,6 +6,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from src.control_plane.app.core.config import Settings
 from src.control_plane.app.db.session import Base, get_db
 from src.control_plane.app.main import app
 from src.control_plane.app.models.entities import PlatformRole, Secret, SupersetInstance, Tenant, User, UserTenantRole, Status
@@ -819,4 +820,118 @@ def test_delete_tenant_releases_slug_for_reuse():
     )
     assert recreated.status_code == 201
     assert recreated.json()["slug"] == original_slug
+
+@mock.patch("src.control_plane.app.api.routes.login_to_superset_admin")
+@pytest.mark.parametrize(
+    "sqlalchemy_uri",
+    [
+        "sqlite:////tmp/tenant.db",
+        "postgresql+psycopg2:///missing_host",
+        "postgresql+psycopg2://user:pass@localhost:5432/app",
+        "postgresql+psycopg2://user:pass@127.0.0.1:5432/app",
+        "postgresql+psycopg2://user:pass@[::1]:5432/app",
+        "postgresql+psycopg2://user:pass@169.254.169.254:5432/app",
+        "postgresql+psycopg2://user:pass@metadata.google.internal:5432/app",
+    ],
+)
+def test_create_superset_database_rejects_unsafe_sqlalchemy_uri(mock_login, sqlalchemy_uri):
+    client, db, actor_id, tenant_id = build_client()
+    instance = SupersetInstance(
+        tenant_id=tenant_id,
+        url="http://localhost:8093",
+        deployment_type="docker",
+        status=Status.active,
+    )
+    db.add(instance)
+    db.commit()
+
+    response = client.post(
+        "/api/v1/superset/databases",
+        headers=auth_headers(actor_id),
+        json={
+            "instance_id": instance.id,
+            "superset_admin_password": "adminpw",
+            "database_name": "Unsafe Source",
+            "sqlalchemy_uri": sqlalchemy_uri,
+            "expose_in_sqllab": True,
+        },
+    )
+
+    assert response.status_code == 422
+    mock_login.assert_not_called()
+
+
+@mock.patch("src.control_plane.app.api.routes.get_settings")
+@mock.patch("src.control_plane.app.api.routes.login_to_superset_admin")
+def test_create_superset_database_enforces_configured_host_allowlist(mock_login, mock_get_settings):
+    client, db, actor_id, tenant_id = build_client()
+    instance = SupersetInstance(
+        tenant_id=tenant_id,
+        url="http://localhost:8093",
+        deployment_type="docker",
+        status=Status.active,
+    )
+    db.add(instance)
+    db.commit()
+    mock_get_settings.return_value = Settings(allowed_data_source_hosts="warehouse.internal.example")
+
+    response = client.post(
+        "/api/v1/superset/databases",
+        headers=auth_headers(actor_id),
+        json={
+            "instance_id": instance.id,
+            "superset_admin_password": "adminpw",
+            "database_name": "Unlisted Source",
+            "sqlalchemy_uri": "postgresql+psycopg2://user:pass@reports.internal.example:5432/app",
+            "expose_in_sqllab": True,
+        },
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Data source host is not in the allowlist"
+    mock_login.assert_not_called()
+
+
+@mock.patch("src.control_plane.app.api.routes.login_to_superset_admin")
+def test_create_superset_database_passes_sqlalchemy_uri_to_superset(mock_login):
+    client, db, actor_id, tenant_id = build_client()
+    instance = SupersetInstance(
+        tenant_id=tenant_id,
+        url="http://localhost:8093",
+        deployment_type="docker",
+        status=Status.active,
+    )
+    db.add(instance)
+    db.commit()
+    db.refresh(instance)
+
+    superset_client = mock.Mock()
+    superset_client.create_database.return_value = {"id": 7, "database_name": "Mock Pagila Local"}
+    mock_login.return_value = (superset_client, "access-token", "csrf-token")
+    sqlalchemy_uri = "postgresql+psycopg2://superset:superset@superset-db-1:5432/mock_pagila"
+
+    response = client.post(
+        "/api/v1/superset/databases",
+        headers=auth_headers(actor_id),
+        json={
+            "instance_id": instance.id,
+            "superset_admin_password": "adminpw",
+            "database_name": "Mock Pagila Local",
+            "sqlalchemy_uri": sqlalchemy_uri,
+            "expose_in_sqllab": True,
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json() == {
+        "instance_id": instance.id,
+        "result": {"id": 7, "database_name": "Mock Pagila Local"},
+    }
+    superset_client.create_database.assert_called_once_with(
+        "access-token",
+        "csrf-token",
+        database_name="Mock Pagila Local",
+        sqlalchemy_uri=sqlalchemy_uri,
+        expose_in_sqllab=True,
+    )
 
