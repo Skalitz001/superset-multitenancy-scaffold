@@ -91,3 +91,16 @@ def test_metrics_endpoint_exposes_request_and_database_gauges(monkeypatch):
     assert "control_plane_http_requests_total" in response.text
     assert "path=\"/healthz\"" in response.text
     assert "control_plane_tenants_total{status=\"active\"} 2" in response.text
+
+
+def test_traceparent_header_is_preserved_with_new_span():
+    client = TestClient(app)
+    trace_id = "1234567890abcdef1234567890abcdef"
+    response = client.get(
+        "/healthz",
+        headers={"traceparent": f"00-{trace_id}-1111111111111111-01"},
+    )
+
+    assert response.status_code == 200
+    assert response.headers["traceparent"].startswith(f"00-{trace_id}-")
+    assert response.headers["traceparent"].endswith("-01")

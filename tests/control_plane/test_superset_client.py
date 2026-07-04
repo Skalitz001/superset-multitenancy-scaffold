@@ -1,7 +1,7 @@
 from unittest import mock
 
-from src.control_plane.app.core.request_context import reset_request_id, set_request_id
-from src.control_plane.app.integrations.superset_client import SupersetClient
+from src.control_plane.app.core.request_context import reset_request_id, reset_request_metadata, set_request_id, set_request_metadata
+from src.control_plane.app.integrations.superset_client import SupersetClient, SupersetCredentials
 
 
 def test_create_database_disables_write_capable_sql_lab_features_by_default():
@@ -57,3 +57,49 @@ def test_authenticated_gets_propagate_request_id():
 
     assert result == {"result": []}
     assert get.call_args.kwargs["headers"]["X-Request-ID"] == "req-superset-2"
+
+
+def test_authenticated_writes_propagate_trace_context():
+    client = SupersetClient("http://superset.example")
+    token = set_request_id("req-superset-trace")
+    metadata_token = set_request_metadata(trace_id="0123456789abcdef0123456789abcdef")
+    response = mock.Mock()
+    response.status_code = 200
+    response.json.return_value = {"id": 8}
+    response.raise_for_status.return_value = None
+
+    try:
+        with mock.patch("httpx.post", return_value=response) as post:
+            client.authenticated_post("access-token", "csrf-token", "/api/v1/database/", {"database_name": "Warehouse"})
+    finally:
+        reset_request_metadata(metadata_token)
+        reset_request_id(token)
+
+    headers = post.call_args.kwargs["headers"]
+    assert headers["X-Request-ID"] == "req-superset-trace"
+    assert headers["traceparent"].startswith("00-0123456789abcdef0123456789abcdef-")
+    assert headers["traceparent"].endswith("-01")
+
+
+def test_health_and_login_propagate_trace_context():
+    client = SupersetClient("http://superset.example")
+    metadata_token = set_request_metadata(trace_id="abcdefabcdefabcdefabcdefabcdefab")
+    health_response = mock.Mock()
+    health_response.status_code = 200
+    health_response.json.return_value = {"status": "ok"}
+    health_response.raise_for_status.return_value = None
+    login_response = mock.Mock()
+    login_response.status_code = 200
+    login_response.json.return_value = {"access_token": "token"}
+    login_response.raise_for_status.return_value = None
+
+    try:
+        with mock.patch("httpx.get", return_value=health_response) as get:
+            assert client.health() == {"status": "ok"}
+        with mock.patch("httpx.post", return_value=login_response) as post:
+            assert client.login(SupersetCredentials("http://superset.example", "admin", "secret")) == "token"
+    finally:
+        reset_request_metadata(metadata_token)
+
+    assert get.call_args.kwargs["headers"]["traceparent"].startswith("00-abcdefabcdefabcdefabcdefabcdefab-")
+    assert post.call_args.kwargs["headers"]["traceparent"].startswith("00-abcdefabcdefabcdefabcdefabcdefab-")

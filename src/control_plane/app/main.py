@@ -11,7 +11,7 @@ from src.control_plane.app.api.routes import router
 from src.control_plane.app.core.config import get_settings
 from src.control_plane.app.core.logging import configure_logging
 from src.control_plane.app.core.metrics import metrics_registry
-from src.control_plane.app.core.request_context import new_request_id, reset_request_id, reset_request_metadata, set_request_id, set_request_metadata
+from src.control_plane.app.core.request_context import new_request_id, new_span_id, new_trace_id, reset_request_id, reset_request_metadata, set_request_id, set_request_metadata, trace_id_from_traceparent
 from src.control_plane.app.db.session import SessionLocal, engine
 from src.control_plane.app.models.entities import InstanceHealthCheck, SupersetInstance, Tenant
 from src.control_plane.app.provisioning.docker_provisioner import DockerProvisioner
@@ -52,9 +52,11 @@ def _source_ip(request: Request) -> str | None:
 async def request_id_middleware(request: Request, call_next):
     request_id = request.headers.get("X-Request-ID") or new_request_id()
     token = set_request_id(request_id)
+    trace_id = trace_id_from_traceparent(request.headers.get("traceparent")) or new_trace_id()
     metadata_token = set_request_metadata(
         source_ip=_source_ip(request),
         user_agent=request.headers.get("User-Agent"),
+        trace_id=trace_id,
     )
     started_at = time.perf_counter()
     status_code = 500
@@ -65,6 +67,7 @@ async def request_id_middleware(request: Request, call_next):
     else:
         status_code = response.status_code
         response.headers["X-Request-ID"] = request_id
+        response.headers["traceparent"] = f"00-{trace_id}-{new_span_id()}-01"
         return response
     finally:
         metrics_registry.observe_http_request(
