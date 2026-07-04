@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Superset Multitenancy Control Plane</title>
   <meta name="description" content="Manage tenants, users, and Superset instances from a single dashboard.">
-  <link rel="stylesheet" href="/static/admin/styles.css?v=20260628-base-autostart-cleanup">
+  <link rel="stylesheet" href="/static/admin/styles.css?v=20260704-admin-operator-ui">
 </head>
 <body>
 
@@ -59,10 +59,10 @@
       </nav>
 
       <div class="sidebar-footer">
-        <div class="auth-compact">
-          <label>API Key <input id="apiKey" type="password" autocomplete="off"></label>
-          <label>Your User ID <input id="actorUserId" type="number" min="1"></label>
-          <button id="saveAuth" class="btn-save-auth" type="button">Save &amp; Reconnect</button>
+        <div class="operator-card" id="operatorProfile" aria-live="polite">
+          <span class="operator-label">Signed in</span>
+          <strong>Loading operator</strong>
+          <small>Resolving role scope</small>
         </div>
       </div>
     </aside>
@@ -109,7 +109,7 @@
                   </div>
                   <div class="form-group">
                     <label for="la_password">Password</label>
-                    <input id="la_password" name="superset_password" type="text" placeholder="Optional, otherwise generated">
+                    <input id="la_password" name="superset_password" type="password" autocomplete="new-password" placeholder="Optional, otherwise generated">
                   </div>
                   <div class="form-group">
                     <label for="la_length">Generated Password Length</label>
@@ -148,7 +148,7 @@
             <div class="result-empty">
               <div class="result-icon">↗</div>
               <h3>Result appears here</h3>
-              <p>The user’s Superset link, username, and password will be shown after the backend finishes syncing.</p>
+              <p>The user’s Superset link and username will appear here. Generated passwords are concealed until explicitly revealed.</p>
             </div>
           </aside>
         </div>
@@ -209,7 +209,7 @@
           <button class="btn btn-secondary btn-sm" data-action="loadTenants">↻ Refresh</button>
         </div>
 
-        <button class="btn btn-primary btn-sm mb-20" data-toggle="tenantFormDrawer">+ New Organization</button>
+        <button class="btn btn-primary btn-sm mb-20" data-toggle="tenantFormDrawer" data-requires="admin">+ New Organization</button>
 
         <div class="form-drawer" id="tenantFormDrawer">
           <div class="form-card">
@@ -259,7 +259,7 @@
 
         <div class="grid-2 mb-20">
           <div>
-            <button class="btn btn-primary btn-sm mb-16" data-toggle="userFormDrawer">+ New Person</button>
+            <button class="btn btn-primary btn-sm mb-16" data-toggle="userFormDrawer" data-requires="admin">+ New Person</button>
             <div class="form-drawer" id="userFormDrawer">
               <div class="form-card">
                 <div class="form-title">Add a New Person</div>
@@ -291,7 +291,7 @@
           </div>
 
           <div>
-            <button class="btn btn-primary btn-sm mb-16" data-toggle="roleFormDrawer">+ Assign Role</button>
+            <button class="btn btn-primary btn-sm mb-16" data-toggle="roleFormDrawer" data-requires="admin">+ Assign Role</button>
             <div class="form-drawer" id="roleFormDrawer">
               <div class="form-card">
                 <div class="form-title">Assign a Role</div>
@@ -345,7 +345,7 @@
 
         <div class="grid-2 mb-20">
           <div>
-            <button class="btn btn-primary btn-sm mb-16" data-toggle="prepareFormDrawer">⚡ Quick Setup (Local)</button>
+            <button class="btn btn-primary btn-sm mb-16" data-toggle="prepareFormDrawer" data-requires="admin">Quick Setup (Local)</button>
             <div class="form-drawer" id="prepareFormDrawer">
               <div class="form-card">
                 <div class="form-title">Quick Local Setup</div>
@@ -468,7 +468,7 @@
           <button class="btn btn-secondary btn-sm" data-action="loadSecrets">↻ Refresh</button>
         </div>
 
-        <button class="btn btn-primary btn-sm mb-20" data-toggle="secretFormDrawer">+ Store Credentials</button>
+        <button class="btn btn-primary btn-sm mb-20" data-toggle="secretFormDrawer" data-requires="admin">+ Store Credentials</button>
 
         <div class="form-drawer" id="secretFormDrawer">
           <div class="form-card">
@@ -529,7 +529,7 @@
                 </div>
                 <div class="form-group">
                   <label for="ci_password">Superset Password</label>
-                  <input id="ci_password" name="superset_password" type="text" placeholder="Leave empty to generate">
+                  <input id="ci_password" name="superset_password" type="password" autocomplete="new-password" placeholder="Leave empty to generate">
                 </div>
                 <div class="form-group">
                   <label for="ci_length">Generated Password Length</label>
@@ -550,7 +550,7 @@
                 <button type="submit" class="btn btn-primary btn-sm">Generate Login</button>
               </div>
             </form>
-            <pre id="credentialIssueOutput" class="output-box" style="display:none;"></pre>
+            <div id="credentialIssueOutput" class="credential-result" style="display:none;" aria-live="polite"></div>
           </div>
         </div>
 
@@ -563,160 +563,156 @@
       <section id="assets" class="section">
         <div class="section-header">
           <div>
-            <h2>Data &amp; Charts</h2>
-            <p>Connect databases, create datasets, and build charts inside a tenant's Superset — all from here.</p>
+            <h2>Data Workspace</h2>
+            <p>Connect a source database once, then publish tables and charts into the selected tenant Superset workspace.</p>
           </div>
-          <button class="btn btn-secondary btn-sm" data-action="loadAssets">↻ Load</button>
+          <button class="btn btn-secondary btn-sm" data-action="loadAssets">Refresh</button>
         </div>
 
-        <!-- Asset auth -->
-        <div class="card mb-20">
-          <div class="card-header"><h3>Choose Instance &amp; Authenticate</h3></div>
-          <div class="card-body">
-            <form id="assetAuthForm" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;">
-              <div class="form-group" style="min-width:180px;">
-                <label for="aa_inst">Instance</label>
+        <div class="asset-workflow">
+          <div class="asset-context-panel">
+            <form id="assetAuthForm" class="asset-context-form">
+              <div class="form-group asset-context-instance">
+                <label for="aa_inst">Workspace</label>
                 <select id="aa_inst" name="instance_id" required></select>
               </div>
-              <div class="form-group" style="min-width:220px;">
-                <label for="aa_secret">Saved Credentials</label>
-                <select id="aa_secret" name="superset_admin_secret_id"><option value="">Enter password instead</option></select>
+              <div class="form-group asset-context-secret">
+                <label for="aa_secret">Admin Access</label>
+                <select id="aa_secret" name="superset_admin_secret_id"><option value="">Use password instead</option></select>
               </div>
-              <div class="form-group" style="min-width:180px;">
-                <label for="aa_pass">Or Admin Password</label>
-                <input id="aa_pass" name="superset_admin_password" type="password" placeholder="If no saved creds">
+              <details class="asset-password-panel">
+                <summary>Use password instead</summary>
+                <div class="form-group">
+                  <label for="aa_pass">Admin Password</label>
+                  <input id="aa_pass" name="superset_admin_password" type="password" autocomplete="off" placeholder="Only if no saved access exists">
+                </div>
+              </details>
+              <button type="submit" class="btn btn-primary btn-sm">Load Workspace</button>
+            </form>
+            <div class="asset-context-summary" id="assetContextSummary" aria-live="polite">Select a workspace to view its connected data.</div>
+          </div>
+
+          <div class="asset-status-grid" aria-live="polite">
+            <div class="asset-status-item">
+              <span>Databases</span>
+              <strong id="assetDatabaseCount">0</strong>
+            </div>
+            <div class="asset-status-item">
+              <span>Datasets</span>
+              <strong id="assetDatasetCount">0</strong>
+            </div>
+            <div class="asset-status-item">
+              <span>Charts</span>
+              <strong id="assetChartCount">0</strong>
+            </div>
+          </div>
+
+          <div class="asset-primary-card">
+            <div class="asset-card-header">
+              <div>
+                <p class="eyebrow">Source connection</p>
+                <h3>Connect a database</h3>
               </div>
-              <button type="submit" class="btn btn-primary btn-sm">Load Assets</button>
+              <button class="btn btn-secondary btn-sm" id="useMockDatabase" type="button">Use Local Pagila</button>
+            </div>
+            <form id="databaseForm">
+              <input id="db_inst" name="instance_id" type="hidden">
+              <input id="db_secret" name="superset_admin_secret_id" type="hidden">
+              <input id="db_pass" name="superset_admin_password" type="hidden">
+              <div class="form-row asset-connection-row">
+                <div class="form-group">
+                  <label for="db_name">Display Name</label>
+                  <input id="db_name" name="database_name" placeholder="Mock Pagila Local" required>
+                </div>
+                <div class="form-group asset-uri-field">
+                  <label for="db_uri">Connection String</label>
+                  <input id="db_uri" name="sqlalchemy_uri" placeholder="postgresql+psycopg2://user:password@host:5432/database" required>
+                </div>
+              </div>
+              <div class="asset-connection-meta">
+                <span id="assetConnectionHint">Use the container host name for databases reachable from tenant Superset containers.</span>
+                <code>superset-db-1:5432</code>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary btn-sm">Connect Source</button>
+              </div>
             </form>
           </div>
-        </div>
 
-        <!-- Create actions -->
-        <div class="grid-3 mb-20">
-          <div>
-            <button class="btn btn-secondary btn-sm mb-16" data-toggle="databaseFormDrawer" style="width:100%">+ Connect Database</button>
-            <div class="form-drawer" id="databaseFormDrawer">
-              <div class="form-card">
-                <div class="form-title">Connect a Database</div>
-                <div class="form-desc">Add a data source to this Superset instance.</div>
-                <form id="databaseForm">
-                  <div class="form-row">
-                    <div class="form-group">
-                      <label for="db_inst">Instance</label>
-                      <select id="db_inst" name="instance_id" required></select>
-                    </div>
-                    <div class="form-group">
-                      <label for="db_secret">Credentials</label>
-                      <select id="db_secret" name="superset_admin_secret_id"><option value="">Use password</option></select>
-                    </div>
-                  </div>
-                  <div class="form-row">
-                    <div class="form-group">
-                      <label for="db_name">Display Name</label>
-                      <input id="db_name" name="database_name" placeholder="My Production DB" required>
-                    </div>
-                    <div class="form-group">
-                      <label for="db_uri">Connection String</label>
-                      <input id="db_uri" name="sqlalchemy_uri" placeholder="postgresql+psycopg2://..." required>
-                    </div>
-                  </div>
-                  <div class="form-actions">
-                    <button type="button" class="btn btn-secondary btn-sm" data-toggle="databaseFormDrawer">Cancel</button>
-                    <button type="submit" class="btn btn-primary btn-sm">Connect</button>
-                  </div>
-                </form>
+          <div class="asset-followup-grid">
+            <div class="asset-action-panel">
+              <div class="asset-card-header compact">
+                <div>
+                  <p class="eyebrow">Dataset</p>
+                  <h3>Publish a table</h3>
+                </div>
               </div>
+              <form id="datasetForm">
+                <input id="ds_inst" name="instance_id" type="hidden">
+                <input id="ds_secret" name="superset_admin_secret_id" type="hidden">
+                <input id="ds_pass" name="superset_admin_password" type="hidden">
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="ds_dbid">Database</label>
+                    <select id="ds_dbid" name="database_id" required><option value="">Load workspace first</option></select>
+                  </div>
+                  <div class="form-group">
+                    <label for="ds_schema">Schema</label>
+                    <input id="ds_schema" name="schema_name" placeholder="public">
+                  </div>
+                  <div class="form-group">
+                    <label for="ds_table">Table</label>
+                    <input id="ds_table" name="table_name" placeholder="rental" required>
+                  </div>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn btn-secondary btn-sm">Publish Dataset</button>
+                </div>
+              </form>
+            </div>
+
+            <div class="asset-action-panel">
+              <div class="asset-card-header compact">
+                <div>
+                  <p class="eyebrow">Chart</p>
+                  <h3>Create a quick chart</h3>
+                </div>
+              </div>
+              <form id="chartForm">
+                <input id="ch_inst" name="instance_id" type="hidden">
+                <input id="ch_secret" name="superset_admin_secret_id" type="hidden">
+                <input id="ch_pass" name="superset_admin_password" type="hidden">
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="ch_name">Chart Name</label>
+                    <input id="ch_name" name="slice_name" placeholder="Rental Count" required>
+                  </div>
+                  <div class="form-group">
+                    <label for="ch_dsid">Dataset</label>
+                    <select id="ch_dsid" name="datasource_id" required><option value="">Create or load a dataset first</option></select>
+                  </div>
+                  <div class="form-group">
+                    <label for="ch_viz">Chart Type</label>
+                    <select id="ch_viz" name="viz_type"><option value="table">Table</option><option value="bar">Bar</option><option value="big_number_total">Big Number</option></select>
+                  </div>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn btn-secondary btn-sm">Create Chart</button>
+                </div>
+              </form>
             </div>
           </div>
 
-          <div>
-            <button class="btn btn-secondary btn-sm mb-16" data-toggle="datasetFormDrawer" style="width:100%">+ Create Dataset</button>
-            <div class="form-drawer" id="datasetFormDrawer">
-              <div class="form-card">
-                <div class="form-title">Create a Dataset</div>
-                <div class="form-desc">Point to a table in an already-connected database.</div>
-                <form id="datasetForm">
-                  <div class="form-row">
-                    <div class="form-group">
-                      <label for="ds_inst">Instance</label>
-                      <select id="ds_inst" name="instance_id" required></select>
-                    </div>
-                    <div class="form-group">
-                      <label for="ds_secret">Credentials</label>
-                      <select id="ds_secret" name="superset_admin_secret_id"><option value="">Use password</option></select>
-                    </div>
-                  </div>
-                  <div class="form-row">
-                    <div class="form-group">
-                      <label for="ds_dbid">Database ID (from Superset)</label>
-                      <input id="ds_dbid" name="database_id" type="number" min="1" required>
-                    </div>
-                    <div class="form-group">
-                      <label for="ds_schema">Schema (optional)</label>
-                      <input id="ds_schema" name="schema_name" placeholder="public">
-                    </div>
-                    <div class="form-group">
-                      <label for="ds_table">Table Name</label>
-                      <input id="ds_table" name="table_name" placeholder="orders" required>
-                    </div>
-                  </div>
-                  <div class="form-actions">
-                    <button type="button" class="btn btn-secondary btn-sm" data-toggle="datasetFormDrawer">Cancel</button>
-                    <button type="submit" class="btn btn-primary btn-sm">Create Dataset</button>
-                  </div>
-                </form>
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <button class="btn btn-secondary btn-sm mb-16" data-toggle="chartFormDrawer" style="width:100%">+ Create Chart</button>
-            <div class="form-drawer" id="chartFormDrawer">
-              <div class="form-card">
-                <div class="form-title">Create a Chart</div>
-                <div class="form-desc">Build a visualization from an existing dataset.</div>
-                <form id="chartForm">
-                  <div class="form-row">
-                    <div class="form-group">
-                      <label for="ch_inst">Instance</label>
-                      <select id="ch_inst" name="instance_id" required></select>
-                    </div>
-                    <div class="form-group">
-                      <label for="ch_secret">Credentials</label>
-                      <select id="ch_secret" name="superset_admin_secret_id"><option value="">Use password</option></select>
-                    </div>
-                  </div>
-                  <div class="form-row">
-                    <div class="form-group">
-                      <label for="ch_name">Chart Name</label>
-                      <input id="ch_name" name="slice_name" placeholder="Revenue by Month" required>
-                    </div>
-                    <div class="form-group">
-                      <label for="ch_dsid">Dataset ID</label>
-                      <input id="ch_dsid" name="datasource_id" type="number" min="1" required>
-                    </div>
-                    <div class="form-group">
-                      <label for="ch_viz">Chart Type</label>
-                      <select id="ch_viz" name="viz_type"><option>table</option><option>bar</option><option>big_number_total</option></select>
-                    </div>
-                  </div>
-                  <div class="form-actions">
-                    <button type="button" class="btn btn-secondary btn-sm" data-toggle="chartFormDrawer">Cancel</button>
-                    <button type="submit" class="btn btn-primary btn-sm">Create Chart</button>
-                  </div>
-                </form>
-              </div>
-            </div>
-          </div>
+          <div id="assetOutput" class="asset-result" style="display:none;" aria-live="polite"></div>
         </div>
 
         <div class="grid-2 mb-20">
           <div class="card">
-            <div class="card-header"><h3>Databases</h3></div>
+            <div class="card-header"><h3>Connected Databases</h3></div>
             <div class="card-body" id="databaseTable"></div>
           </div>
           <div class="card">
-            <div class="card-header"><h3>Datasets</h3></div>
+            <div class="card-header"><h3>Published Datasets</h3></div>
             <div class="card-body" id="datasetTable"></div>
           </div>
         </div>
@@ -725,8 +721,6 @@
           <div class="card-header"><h3>Charts</h3></div>
           <div class="card-body" id="chartTable"></div>
         </div>
-
-        <pre id="assetOutput" class="output-box" style="display:none;"></pre>
       </section>
 
       <!-- ═══ Sync to Superset ═══ -->
@@ -813,6 +807,6 @@
     </main>
   </div>
 
-  <script src="/static/admin/app.js?v=20260628-base-autostart-cleanup"></script>
+  <script src="/static/admin/app.js?v=20260704-admin-operator-ui"></script>
 </body>
 </html>

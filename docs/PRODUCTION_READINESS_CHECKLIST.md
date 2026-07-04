@@ -289,14 +289,14 @@ Relevant current surfaces:
 
 Value added: makes operator workflows safer and less error-prone.
 
-- [ ] Remove editable API key and actor ID fields from the UI.
-- [ ] Add authenticated user profile and active role/scope display.
-- [ ] Hide actions the actor cannot perform.
+- [x] Remove editable API key and actor ID fields from the UI.
+- [x] Add authenticated user profile and active role/scope display.
+- [x] Hide actions the actor cannot perform.
 - [ ] Add confirmation flows for destructive lifecycle operations.
-- [ ] Add async provisioning status pages instead of blocking request/response flows.
-- [ ] Add pagination, filtering, and tenant scoping to tables.
-- [ ] Avoid showing one-time passwords after initial display; prefer invite/reset flows.
-- [ ] Add accessible error handling and request correlation IDs in UI errors.
+- [x] Add async provisioning progress/status panels instead of blocking request/response flows.
+- [x] Add pagination, filtering, and tenant-scoped table views.
+- [x] Conceal generated one-time passwords by default and reveal only on explicit operator action.
+- [x] Add accessible error handling and request correlation IDs in UI errors.
 
 Relevant current surfaces:
 

@@ -17,13 +17,13 @@ def test_admin_portal_serves_static_shell():
     assert "Admin connection" not in response.text
 
 
-def test_admin_portal_uses_base_autostart_cleanup_asset_version():
+def test_admin_portal_uses_admin_operator_ui_asset_version():
     client = TestClient(app)
     response = client.get("/admin")
 
     assert response.status_code == 200
-    assert "/static/admin/app.js?v=20260628-base-autostart-cleanup" in response.text
-    assert "/static/admin/styles.css?v=20260628-base-autostart-cleanup" in response.text
+    assert "/static/admin/app.js?v=20260704-admin-operator-ui" in response.text
+    assert "/static/admin/styles.css?v=20260704-admin-operator-ui" in response.text
 
 
 def test_launch_access_frontend_preserves_generated_credentials_during_refresh():
@@ -50,3 +50,71 @@ def test_instance_open_frontend_activates_before_opening():
     assert "api(`/instances/${instanceId}/lifecycle`" in app_js
     assert "JSON.stringify({ status: \"active\" })" in app_js
 
+
+def test_admin_portal_exposes_database_linking_workflow():
+    root = Path(__file__).resolve().parents[2]
+    index_html = (root / "src/control_plane/app/static/admin/index.html").read_text()
+    app_js = (root / "src/control_plane/app/static/admin/app.js").read_text()
+    database_block = app_js.split("#databaseForm", 1)[1].split("#datasetForm", 1)[0]
+
+    assert "asset-context-panel" in index_html
+    assert "asset-status-grid" in index_html
+    assert "useMockDatabase" in index_html
+    assert "Connect a database" in index_html
+    assert 'name="database_name"' in index_html
+    assert 'name="sqlalchemy_uri"' in index_html
+    assert 'postgresql+psycopg2://user:password@host:5432/database' in index_html
+    assert 'name="database_id"' in index_html
+    assert '<select id="ch_dsid" name="datasource_id"' in index_html
+    assert 'api("/superset/databases"' in database_block
+    assert 'loadAssets({ quiet: true })' in database_block
+    assert "syncAssetFormsFromContext" in app_js
+    assert "fillAssetCredentialSelect" in app_js
+    assert "Mock Pagila Local" in app_js
+
+
+
+def test_admin_portal_removes_editable_auth_fields_and_shows_operator_scope():
+    root = Path(__file__).resolve().parents[2]
+    index_html = (root / "src/control_plane/app/static/admin/index.html").read_text()
+    app_js = (root / "src/control_plane/app/static/admin/app.js").read_text()
+
+    assert 'id="apiKey"' not in index_html
+    assert 'id="actorUserId"' not in index_html
+    assert 'id="operatorProfile"' in index_html
+    assert 'data-requires="admin"' in index_html
+    assert "renderOperatorProfile" in app_js
+    assert "updateActionVisibility" in app_js
+    assert "actorCanManage" in app_js
+
+
+def test_admin_portal_adds_table_filtering_and_pagination():
+    root = Path(__file__).resolve().parents[2]
+    app_js = (root / "src/control_plane/app/static/admin/app.js").read_text()
+    styles = (root / "src/control_plane/app/static/admin/styles.css").read_text()
+
+    assert "data-table-filter" in app_js
+    assert "data-table-page" in app_js
+    assert "refreshStoredTable" in app_js
+    assert "table-toolbar" in styles
+    assert "table-page-controls" in styles
+
+
+def test_admin_portal_conceals_generated_passwords_until_revealed():
+    root = Path(__file__).resolve().parents[2]
+    index_html = (root / "src/control_plane/app/static/admin/index.html").read_text()
+    app_js = (root / "src/control_plane/app/static/admin/app.js").read_text()
+
+    assert 'type="password" autocomplete="new-password"' in index_html
+    assert "data-reveal-secret" in app_js
+    assert "Concealed" in app_js
+    assert "renderCredentialIssueResult" in app_js
+    assert "showOutput(\"#credentialIssueOutput" not in app_js
+
+
+def test_admin_portal_propagates_request_ids_to_errors():
+    app_js = (Path(__file__).resolve().parents[2] / "src/control_plane/app/static/admin/app.js").read_text()
+
+    assert '"X-Request-ID"' in app_js
+    assert "error.requestId" in app_js
+    assert "request ${error.requestId}" in app_js
