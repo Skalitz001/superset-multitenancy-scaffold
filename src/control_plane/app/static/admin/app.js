@@ -719,6 +719,50 @@ function wireDrawers() {
 
 /* ─── Navigation ──────────────────────────────────────── */
 
+function confirmDangerousAction({ title, message, token }) {
+  return new Promise((resolve) => {
+    const modal = $("#confirmModal");
+    const titleNode = $("#confirmTitle");
+    const messageNode = $("#confirmMessage");
+    const tokenNode = $("#confirmTokenText");
+    const input = $("#confirmTokenInput");
+    const accept = $("#confirmAccept");
+    const cancel = $("#confirmCancel");
+    if (!modal || !input || !accept || !cancel) {
+      resolve(window.confirm(message));
+      return;
+    }
+    const expected = String(token);
+    titleNode.textContent = title;
+    messageNode.textContent = message;
+    tokenNode.textContent = expected;
+    input.value = "";
+    accept.disabled = true;
+    modal.hidden = false;
+    input.focus();
+
+    const cleanup = (value) => {
+      modal.hidden = true;
+      input.removeEventListener("input", onInput);
+      accept.removeEventListener("click", onAccept);
+      cancel.removeEventListener("click", onCancel);
+      modal.removeEventListener("click", onBackdrop);
+      document.removeEventListener("keydown", onKeydown);
+      resolve(value);
+    };
+    const onInput = () => { accept.disabled = input.value !== expected; };
+    const onAccept = () => cleanup(true);
+    const onCancel = () => cleanup(false);
+    const onBackdrop = (event) => { if (event.target === modal) cleanup(false); };
+    const onKeydown = (event) => { if (event.key === "Escape") cleanup(false); };
+    input.addEventListener("input", onInput);
+    accept.addEventListener("click", onAccept);
+    cancel.addEventListener("click", onCancel);
+    modal.addEventListener("click", onBackdrop);
+    document.addEventListener("keydown", onKeydown);
+  });
+}
+
 async function confirmAndDelete(type, id, label) {
   const endpoints = {
     tenant: `/tenants/${id}`,
@@ -733,7 +777,12 @@ async function confirmAndDelete(type, id, label) {
   const endpoint = endpoints[type];
   if (!endpoint) return;
   const names = { tenant: "organization", instance: "instance", "role-assignment": "role assignment" };
-  if (!window.confirm(`Delete ${names[type]} "${label}"?`)) return;
+  const confirmed = await confirmDangerousAction({
+    title: `Delete ${names[type]}`,
+    message: `This will delete ${names[type]} "${label}" and may remove related access or instance resources.`,
+    token: "DELETE",
+  });
+  if (!confirmed) return;
   await run("Deleting", async () => {
     await api(endpoint, { method: "DELETE" });
     await refreshers[type]();
@@ -935,6 +984,15 @@ function wireForms() {
   $("#lifecycleForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const payload = payloadFromForm(e.target);
+    const instance = state.instances.find((row) => Number(row.id) === Number(payload.instance_id));
+    if (["suspended", "disabled", "deleted"].includes(payload.status)) {
+      const confirmed = await confirmDangerousAction({
+        title: `Change instance to ${payload.status}`,
+        message: `${instance ? instanceLabel(instance) : `Instance #${payload.instance_id}`} will be marked ${payload.status}. Active users may lose access until an operator restores the instance.`,
+        token: payload.status.toUpperCase(),
+      });
+      if (!confirmed) return;
+    }
     await run("Updating status", async () => {
       await api(`/instances/${payload.instance_id}/lifecycle`, { method: "POST", body: JSON.stringify({ status: payload.status }) });
       await loadInstances();

@@ -292,7 +292,7 @@ Value added: makes operator workflows safer and less error-prone.
 - [x] Remove editable API key and actor ID fields from the UI.
 - [x] Add authenticated user profile and active role/scope display.
 - [x] Hide actions the actor cannot perform.
-- [ ] Add confirmation flows for destructive lifecycle operations.
+- [x] Add confirmation flows for destructive lifecycle operations.
 - [x] Add async provisioning progress/status panels instead of blocking request/response flows.
 - [x] Add pagination, filtering, and tenant-scoped table views.
 - [x] Conceal generated one-time passwords by default and reveal only on explicit operator action.

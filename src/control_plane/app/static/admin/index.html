@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Superset Multitenancy Control Plane</title>
   <meta name="description" content="Manage tenants, users, and Superset instances from a single dashboard.">
-  <link rel="stylesheet" href="/static/admin/styles.css?v=20260704-admin-operator-ui">
+  <link rel="stylesheet" href="/static/admin/styles.css?v=20260704-admin-confirmations">
 </head>
 <body>
 
@@ -15,6 +15,20 @@
     <h1>Control Plane</h1>
   </div>
   <div class="mobile-overlay" id="mobileOverlay"></div>
+
+  <div class="confirm-modal" id="confirmModal" hidden role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <div class="confirm-card">
+      <p class="eyebrow">Confirmation required</p>
+      <h3 id="confirmTitle">Confirm action</h3>
+      <p id="confirmMessage"></p>
+      <label class="confirm-token-label" for="confirmTokenInput">Type <strong id="confirmTokenText"></strong> to continue</label>
+      <input id="confirmTokenInput" autocomplete="off">
+      <div class="form-actions">
+        <button type="button" class="btn btn-secondary btn-sm" id="confirmCancel">Cancel</button>
+        <button type="button" class="btn btn-primary btn-sm danger" id="confirmAccept" disabled>Confirm</button>
+      </div>
+    </div>
+  </div>
 
   <div class="app-layout">
 
@@ -807,6 +821,6 @@
     </main>
   </div>
 
-  <script src="/static/admin/app.js?v=20260704-admin-operator-ui"></script>
+  <script src="/static/admin/app.js?v=20260704-admin-confirmations"></script>
 </body>
 </html>

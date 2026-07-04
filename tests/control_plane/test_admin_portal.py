@@ -17,13 +17,13 @@ def test_admin_portal_serves_static_shell():
     assert "Admin connection" not in response.text
 
 
-def test_admin_portal_uses_admin_operator_ui_asset_version():
+def test_admin_portal_uses_admin_confirmations_asset_version():
     client = TestClient(app)
     response = client.get("/admin")
 
     assert response.status_code == 200
-    assert "/static/admin/app.js?v=20260704-admin-operator-ui" in response.text
-    assert "/static/admin/styles.css?v=20260704-admin-operator-ui" in response.text
+    assert "/static/admin/app.js?v=20260704-admin-confirmations" in response.text
+    assert "/static/admin/styles.css?v=20260704-admin-confirmations" in response.text
 
 
 def test_launch_access_frontend_preserves_generated_credentials_during_refresh():
@@ -118,3 +118,18 @@ def test_admin_portal_propagates_request_ids_to_errors():
     assert '"X-Request-ID"' in app_js
     assert "error.requestId" in app_js
     assert "request ${error.requestId}" in app_js
+
+
+def test_admin_portal_requires_typed_confirmation_for_destructive_actions():
+    root = Path(__file__).resolve().parents[2]
+    index_html = (root / "src/control_plane/app/static/admin/index.html").read_text()
+    app_js = (root / "src/control_plane/app/static/admin/app.js").read_text()
+    styles = (root / "src/control_plane/app/static/admin/styles.css").read_text()
+
+    assert 'id="confirmModal"' in index_html
+    assert 'id="confirmTokenInput"' in index_html
+    assert "confirmDangerousAction" in app_js
+    assert 'token: "DELETE"' in app_js
+    assert 'payload.status.toUpperCase()' in app_js
+    assert '["suspended", "disabled", "deleted"].includes(payload.status)' in app_js
+    assert "confirm-modal" in styles
