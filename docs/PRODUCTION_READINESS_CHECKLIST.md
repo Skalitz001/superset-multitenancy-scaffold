@@ -240,7 +240,7 @@ Relevant current surfaces:
 
 Value added: lets operators detect failures and prove who changed what.
 
-- [ ] Emit structured logs to stdout for central log collection.
+- [x] Emit structured logs to stdout for central log collection.
 - [x] Add request IDs and propagate them to API responses and Superset calls.
 - [x] Propagate request/correlation IDs into provisioning jobs.
 - [ ] Add metrics for API latency, errors, provisioning duration, lifecycle state counts, tenant count, and Superset health.

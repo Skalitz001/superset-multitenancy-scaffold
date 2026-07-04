@@ -28,15 +28,13 @@ def configure_logging() -> None:
                     "()": JsonFormatter,
                     "fmt": "%(asctime)s %(level)s %(name)s %(message)s",
                 },
-                "console": {
-                    "format": "%(asctime)s %(levelname)s [%(name)s] %(message)s",
-                },
             },
             "handlers": {
                 "console": {
                     "class": "logging.StreamHandler",
-                    "formatter": "console",
+                    "formatter": "json",
                     "level": settings.log_level,
+                    "stream": "ext://sys.stdout",
                 },
                 "app_file": {
                     "class": "logging.handlers.RotatingFileHandler",
