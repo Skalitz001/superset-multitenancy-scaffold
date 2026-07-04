@@ -1072,7 +1072,10 @@ def test_create_superset_assets_record_structured_audit_payloads(mock_login):
     assert database_payload["instance_id"] == instance.id
     assert database_payload["superset_database_id"] == 7
     assert database_payload["database_name"] == "Warehouse"
+    assert database_payload["redacted_sqlalchemy_uri"] == "postgresql+psycopg2://***:***@warehouse.example.com:5432/app"
+    assert database_payload["credential_storage"] == "superset_encrypted_metadata"
     assert database_payload["expose_in_sqllab"] is False
+    assert "pass" not in events["superset.database_created"].payload_json
     assert database_payload["result"] == {"id": 7, "database_name": "Warehouse"}
 
     assert dataset_payload["instance_id"] == instance.id

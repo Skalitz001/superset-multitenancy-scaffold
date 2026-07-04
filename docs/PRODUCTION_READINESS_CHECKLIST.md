@@ -223,7 +223,8 @@ exfiltration path.
 - [x] Validate database engines and optionally allowlist hosts for `sqlalchemy_uri`.
 - [x] Reject localhost, link-local, and metadata service targets.
 - [x] Reject internal control-plane targets unless explicitly allowed.
-- [ ] Store data-source credentials through Superset's encrypted extra mechanism or managed secrets.
+- [x] Store data-source credentials in Superset's encrypted metadata store and keep raw URIs out of control-plane audit payloads.
+- [ ] Add managed secret-reference support for data-source credentials when a production secret backend and Superset resolver/plugin are selected.
 - [x] Add policy checks for who can create databases, datasets, charts, and dashboards.
 - [x] Add audit fields for created/updated Superset asset IDs.
 - [x] Disable CTAS/CVAS/DML by default unless a tenant policy allows them.

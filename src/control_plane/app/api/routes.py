@@ -165,6 +165,19 @@ def _configured_internal_data_source_hosts() -> set[str]:
     return hosts
 
 
+def _redact_data_source_uri(sqlalchemy_uri: str) -> str:
+    parsed = urlsplit(sqlalchemy_uri)
+    hostname = parsed.hostname or ""
+    if ":" in hostname and not hostname.startswith("["):
+        hostname = f"[{hostname}]"
+    hostport = hostname
+    if parsed.port is not None:
+        hostport = f"{hostport}:{parsed.port}"
+    if parsed.username or parsed.password:
+        hostport = f"***:***@{hostport}"
+    return parsed._replace(netloc=hostport, query="", fragment="").geturl()
+
+
 def _validate_data_source_uri(sqlalchemy_uri: str) -> None:
     parsed = urlsplit(sqlalchemy_uri)
     if not parsed.scheme or parsed.scheme.lower() not in ALLOWED_DATA_SOURCE_SCHEMES:
@@ -1283,7 +1296,9 @@ def create_superset_database(payload: SupersetDatabaseCreate, db: Session = Depe
             "instance_id": instance.id,
             "superset_database_id": result.get("id"),
             "database_name": payload.database_name,
+            "redacted_sqlalchemy_uri": _redact_data_source_uri(payload.sqlalchemy_uri),
             "expose_in_sqllab": payload.expose_in_sqllab,
+            "credential_storage": "superset_encrypted_metadata",
             "result": result,
         },
     )
