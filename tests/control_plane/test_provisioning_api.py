@@ -863,6 +863,76 @@ def test_create_superset_database_rejects_unsafe_sqlalchemy_uri(mock_login, sqla
 
 @mock.patch("src.control_plane.app.api.routes.get_settings")
 @mock.patch("src.control_plane.app.api.routes.login_to_superset_admin")
+def test_create_superset_database_rejects_configured_internal_control_plane_host(mock_login, mock_get_settings):
+    client, db, actor_id, tenant_id = build_client()
+    instance = SupersetInstance(
+        tenant_id=tenant_id,
+        url="http://localhost:8093",
+        deployment_type="docker",
+        status=Status.active,
+    )
+    db.add(instance)
+    db.commit()
+    mock_get_settings.return_value = Settings(
+        database_url="postgresql+psycopg://control:secret@control-plane-db:5432/control",
+    )
+
+    response = client.post(
+        "/api/v1/superset/databases",
+        headers=auth_headers(actor_id),
+        json={
+            "instance_id": instance.id,
+            "superset_admin_password": "adminpw",
+            "database_name": "Control Plane DB",
+            "sqlalchemy_uri": "postgresql+psycopg2://user:pass@control-plane-db:5432/control",
+            "expose_in_sqllab": True,
+        },
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Data source host targets an internal control-plane service"
+    mock_login.assert_not_called()
+
+
+@mock.patch("src.control_plane.app.api.routes.get_settings")
+@mock.patch("src.control_plane.app.api.routes.login_to_superset_admin")
+def test_create_superset_database_allows_internal_host_when_explicitly_allowlisted(mock_login, mock_get_settings):
+    client, db, actor_id, tenant_id = build_client()
+    instance = SupersetInstance(
+        tenant_id=tenant_id,
+        url="http://localhost:8093",
+        deployment_type="docker",
+        status=Status.active,
+    )
+    db.add(instance)
+    db.commit()
+    db.refresh(instance)
+    mock_get_settings.return_value = Settings(
+        database_url="postgresql+psycopg://control:secret@control-plane-db:5432/control",
+        allowed_data_source_hosts="control-plane-db",
+    )
+    superset_client = mock.Mock()
+    superset_client.create_database.return_value = {"id": 8, "database_name": "Allowed Internal"}
+    mock_login.return_value = (superset_client, "access-token", "csrf-token")
+
+    response = client.post(
+        "/api/v1/superset/databases",
+        headers=auth_headers(actor_id),
+        json={
+            "instance_id": instance.id,
+            "superset_admin_password": "adminpw",
+            "database_name": "Allowed Internal",
+            "sqlalchemy_uri": "postgresql+psycopg2://user:pass@control-plane-db:5432/reporting",
+            "expose_in_sqllab": True,
+        },
+    )
+
+    assert response.status_code == 201
+    superset_client.create_database.assert_called_once()
+
+
+@mock.patch("src.control_plane.app.api.routes.get_settings")
+@mock.patch("src.control_plane.app.api.routes.login_to_superset_admin")
 def test_create_superset_database_enforces_configured_host_allowlist(mock_login, mock_get_settings):
     client, db, actor_id, tenant_id = build_client()
     instance = SupersetInstance(

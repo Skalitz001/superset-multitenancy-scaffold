@@ -221,8 +221,8 @@ Value added: prevents tenant admins from turning Superset into an SSRF or data
 exfiltration path.
 
 - [x] Validate database engines and optionally allowlist hosts for `sqlalchemy_uri`.
-- [x] Reject localhost, link-local, and metadata service targets unless explicitly allowed.
-- [ ] Reject internal control-plane targets unless explicitly allowed.
+- [x] Reject localhost, link-local, and metadata service targets.
+- [x] Reject internal control-plane targets unless explicitly allowed.
 - [ ] Store data-source credentials through Superset's encrypted extra mechanism or managed secrets.
 - [x] Add policy checks for who can create databases, datasets, charts, and dashboards.
 - [x] Add audit fields for created/updated Superset asset IDs.

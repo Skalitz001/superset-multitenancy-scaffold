@@ -148,9 +148,21 @@ def _apply_pagination(query, limit: int, offset: int):
     return query.offset(offset).limit(limit)
 
 
+def _split_configured_hosts(raw_hosts: str) -> set[str]:
+    return {host.strip().rstrip(".").lower() for host in raw_hosts.split(",") if host.strip()}
+
+
 def _configured_data_source_hosts() -> set[str]:
-    raw_hosts = get_settings().allowed_data_source_hosts
-    return {host.strip().lower() for host in raw_hosts.split(",") if host.strip()}
+    return _split_configured_hosts(get_settings().allowed_data_source_hosts)
+
+
+def _configured_internal_data_source_hosts() -> set[str]:
+    settings = get_settings()
+    hosts = _split_configured_hosts(settings.blocked_data_source_hosts)
+    database_host = urlsplit(settings.database_url).hostname
+    if database_host:
+        hosts.add(database_host.rstrip(".").lower())
+    return hosts
 
 
 def _validate_data_source_uri(sqlalchemy_uri: str) -> None:
@@ -182,6 +194,9 @@ def _validate_data_source_uri(sqlalchemy_uri: str) -> None:
             raise HTTPException(status_code=422, detail="Data source host is not allowed")
 
     allowed_hosts = _configured_data_source_hosts()
+    internal_hosts = _configured_internal_data_source_hosts()
+    if normalized_host in internal_hosts and normalized_host not in allowed_hosts:
+        raise HTTPException(status_code=422, detail="Data source host targets an internal control-plane service")
     if allowed_hosts and normalized_host not in allowed_hosts:
         raise HTTPException(status_code=422, detail="Data source host is not in the allowlist")
 
