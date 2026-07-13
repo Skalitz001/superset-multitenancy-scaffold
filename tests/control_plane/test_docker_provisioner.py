@@ -123,6 +123,9 @@ def test_provision_renders_and_runs_compose(mock_run, temp_template_dir):
     assert result["metadata_db"] == "superset_test_tenant"
     assert result["superset_secret_key"] == "mysecret"
     assert result["admin_password"] == "mypassword"
+    assert tenant_dir.stat().st_mode & 0o777 == 0o700
+    assert Path(result["compose_file"]).stat().st_mode & 0o777 == 0o600
+    assert Path(result["config_file"]).stat().st_mode & 0o777 == 0o600
     
     # Check rendered docker-compose file content
     compose_content = Path(result["compose_file"]).read_text()

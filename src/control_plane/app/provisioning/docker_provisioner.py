@@ -9,6 +9,7 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader
 
 from src.control_plane.app.core.config import get_settings
+from src.control_plane.app.provisioning.private_files import ensure_private_directory, write_private_text
 
 log = logging.getLogger("control_plane.provisioning")
 
@@ -169,7 +170,7 @@ class DockerProvisioner:
 
         # 2. Render templates and save configuration files
         tenant_dir = self.template_dir / "tenants" / resource_slug
-        tenant_dir.mkdir(parents=True, exist_ok=True)
+        ensure_private_directory(tenant_dir)
 
         final_secret_key = secret_key or secrets.token_hex(32)
         final_admin_password = admin_password or secrets.token_urlsafe(12)
@@ -205,13 +206,13 @@ class DockerProvisioner:
         compose_template = self.jinja_env.get_template("docker-compose.tenant.yml.j2")
         compose_content = compose_template.render(template_vars)
         compose_path = tenant_dir / "docker-compose.yml"
-        compose_path.write_text(compose_content)
+        write_private_text(compose_path, compose_content)
 
         # Render tenant_superset_config.py.j2 -> superset_config.py
         config_template = self.jinja_env.get_template("tenant_superset_config.py.j2")
         config_content = config_template.render(template_vars)
         config_path = tenant_dir / "superset_config.py"
-        config_path.write_text(config_content)
+        write_private_text(config_path, config_content)
 
         # 3. Spin up docker compose stack
         self._run_compose(resource_slug, ["up", "-d"], "Docker Compose up failed")
