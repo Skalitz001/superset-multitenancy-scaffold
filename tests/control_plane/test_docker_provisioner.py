@@ -260,6 +260,7 @@ def test_production_provisioning_keeps_secrets_in_external_env_file(mock_run, mo
         "superset-tenant-prod-worker",
     }
     for service in rendered_compose["services"].values():
+        assert service["user"] == "superset"
         assert service["read_only"] is True
         assert service["tmpfs"] == ["/tmp"]
         assert service["cap_drop"] == ["ALL"]

@@ -241,7 +241,7 @@ Value added: removes bind mounts and makes Superset reproducible.
 - [ ] Package `control_plane_security.py` as a maintained module or Superset extension.
 - [ ] Copy production `superset_config.py` into the image or mount it as a secret/config.
 - [ ] Remove local source bind mounts from tenant runtime.
-- [ ] Avoid root containers in production.
+- [~] Avoid root containers in production; generated production tenant services explicitly run as `superset`, while built-image runtime smoke coverage remains pending.
 - [ ] Add image version labels and expose the version to the control plane.
 - [ ] Add image smoke tests for web, worker, beat, and migration/init jobs.
 
@@ -407,7 +407,7 @@ planned maintenance is acceptable, and the documented host-loss RTO is acceptabl
 - [ ] Run a restricted provisioning agent or narrowly configured Docker socket proxy on an internal network.
 - [ ] Create explicit control-plane, proxy, management, and tenant networks with default-deny host firewall rules.
 - [~] Add per-service memory, PID, CPU, file-descriptor, and log-size limits in the control-plane and tenant Compose artifacts; host-density tuning and centralized log export remain pending.
-- [~] Drop Linux capabilities, enable `no-new-privileges`, and use read-only filesystems in the control-plane and production tenant artifacts; non-root Superset runtime verification remains pending.
+- [~] Drop Linux capabilities, enable `no-new-privileges`, and use read-only filesystems in the control-plane and production tenant artifacts; generated tenant services now also enforce the non-root `superset` user, while built-image runtime verification remains pending.
 - [~] Add health checks, dependency conditions, restart policies, and 30-second graceful shutdown periods to the control-plane and generated production tenant stacks; staging lifecycle validation and host-level orchestration remain pending.
 - [x] Run control-plane migrations as an explicit one-shot job before application startup; tenant Superset initialization remains pending.
 - [ ] Store persistent volumes outside the source tree on encrypted, monitored storage.
