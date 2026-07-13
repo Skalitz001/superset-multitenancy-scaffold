@@ -326,7 +326,7 @@ Value added: protects customer dashboards, credentials, and control-plane state.
 - [ ] Back up the control-plane database.
 - [ ] Back up every tenant Superset metadata database.
 - [ ] Back up external secret references and key metadata.
-- [ ] Define RPO/RTO targets.
+- [~] Define RPO/RTO targets; the initial Docker proposal is RPO 1 hour and replacement-host RTO 4 hours, pending platform approval and a timed restore drill.
 - [ ] Test restore into a separate environment.
 - [ ] Add dashboard/dataset export strategy for tenant-level recovery.
 - [ ] Add runbook for accidental tenant deletion.

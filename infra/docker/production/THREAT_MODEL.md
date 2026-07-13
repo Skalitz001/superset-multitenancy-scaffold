@@ -65,7 +65,7 @@ open items before external production exposure.
 | Tenant reads another tenant's metadata or secrets | Tenant-scoped queries, dedicated production env files, secret deletion tests | Add concurrent cross-tenant integration tests and per-tenant network/database enforcement |
 | Internet request reaches Docker daemon | Production bundle has no Docker socket and isolates the control-plane network | Deploy and test the restricted provisioning agent/socket proxy |
 | SSRF reaches control-plane or cloud metadata services | Host allowlists, private/link-local/metadata rejection, DNS resolution checks | Enforce matching host/network egress policy on the Docker host |
-| Retry creates duplicate tenant instances | Actor-scoped idempotency records with payload fingerprints and unique database constraint | Move work to a durable queue and add distributed resource locks |
+| Retry creates duplicate tenant instances | Actor-scoped idempotency records with payload fingerprints, a unique database constraint, and PostgreSQL transaction-scoped allocator locking | Move work to a durable queue and add explicit resource reservation records for non-PostgreSQL or externally managed resources |
 | Secret appears in generated files or logs | Production external env files, redaction, private file permissions, audit payload filtering | Add runtime leak scanning and rotate credentials after incident drills |
 | Host loss destroys service state | Managed-state target and Caddy volume requirements documented | Execute backup/restore and timed host-rebuild drills |
 | Compromised tenant container attacks neighbors | Read-only rootfs, tmpfs, dropped capabilities, no-new-privileges, PID/memory limits | Verify non-root Superset images and add default-deny host/network policy |
