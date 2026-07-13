@@ -42,6 +42,7 @@ services:
       - no-new-privileges:true
     pids_limit: 512
     mem_limit: 2g
+    stop_grace_period: 30s
 {% endif %}
     command: >
       /bin/sh -c "
@@ -155,7 +156,12 @@ services:
       timeout: 5s
       retries: 5
       start_period: 30s
+{% if production %}
+    stop_grace_period: 30s
+    restart: unless-stopped
+{% else %}
     restart: "no"
+{% endif %}
 
   superset-{{ slug }}-worker:
     image: "{{ superset_image }}"
@@ -170,6 +176,7 @@ services:
       - no-new-privileges:true
     pids_limit: 512
     mem_limit: 2g
+    stop_grace_period: 30s
 {% endif %}
     command: ["/app/docker/docker-bootstrap.sh", "worker"]
 {% if production %}
@@ -213,7 +220,11 @@ services:
         condition: service_completed_successfully
     healthcheck:
       disable: true
+{% if production %}
+    restart: unless-stopped
+{% else %}
     restart: "no"
+{% endif %}
 
 volumes:
   superset-{{ slug }}-home:

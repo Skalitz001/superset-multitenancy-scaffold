@@ -408,7 +408,7 @@ planned maintenance is acceptable, and the documented host-loss RTO is acceptabl
 - [ ] Create explicit control-plane, proxy, management, and tenant networks with default-deny host firewall rules.
 - [~] Add per-service memory and PID limits in the control-plane and tenant Compose artifacts; CPU, file-descriptor, and log-size limits still require deployment-specific tuning.
 - [~] Drop Linux capabilities, enable `no-new-privileges`, and use read-only filesystems in the control-plane and production tenant artifacts; non-root Superset runtime verification remains pending.
-- [ ] Add production health checks, dependency conditions, restart policies, and graceful shutdown periods.
+- [~] Add health checks, dependency conditions, restart policies, and 30-second graceful shutdown periods to the control-plane and generated production tenant stacks; staging lifecycle validation and host-level orchestration remain pending.
 - [x] Run control-plane migrations as an explicit one-shot job before application startup; tenant Superset initialization remains pending.
 - [ ] Store persistent volumes outside the source tree on encrypted, monitored storage.
 - [ ] Centralize logs, metrics, traces, and alerts outside the Docker host.
