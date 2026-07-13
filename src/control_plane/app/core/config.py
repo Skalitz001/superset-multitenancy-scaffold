@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     database_statement_timeout_ms: int = Field(default=30000, ge=100, le=300000)
     log_level: str = "INFO"
     log_dir: str = "./logs"
+    trusted_proxy_cidrs: str = ""
     control_plane_api_key: str = "dev-control-plane-key"
     secret_backend: str = "local"
     secret_encryption_key: str = "dev-secret-encryption-key-change-me"
@@ -93,6 +94,17 @@ class Settings(BaseSettings):
             failures.append("TENANT_SUPERSET_IMAGE must use an immutable sha256 digest in production")
         if not self.allowed_superset_hosts.strip():
             failures.append("ALLOWED_SUPERSET_HOSTS must define production Superset destinations")
+        if not self.trusted_proxy_cidrs.strip():
+            failures.append("TRUSTED_PROXY_CIDRS must identify production reverse-proxy networks")
+        else:
+            try:
+                from ipaddress import ip_network
+
+                for cidr in self.trusted_proxy_cidrs.split(","):
+                    if cidr.strip():
+                        ip_network(cidr.strip(), strict=False)
+            except ValueError:
+                failures.append("TRUSTED_PROXY_CIDRS must contain valid CIDR networks")
         try:
             ports = {int(value.strip()) for value in self.allowed_superset_ports.split(",") if value.strip()}
         except ValueError:

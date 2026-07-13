@@ -1,5 +1,6 @@
 import logging
 import time
+from ipaddress import ip_address, ip_network
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -75,10 +76,33 @@ def _route_path(request: Request) -> str:
 
 
 def _source_ip(request: Request) -> str | None:
-    forwarded_for = request.headers.get("X-Forwarded-For", "").split(",", 1)[0].strip()
-    if forwarded_for:
-        return forwarded_for
-    return request.client.host if request.client else None
+    peer = request.client.host if request.client else None
+    if not peer:
+        return None
+    try:
+        peer_address = ip_address(peer)
+    except ValueError:
+        return peer
+
+    trusted_networks = []
+    for raw_cidr in settings.trusted_proxy_cidrs.split(","):
+        if raw_cidr.strip():
+            try:
+                trusted_networks.append(ip_network(raw_cidr.strip(), strict=False))
+            except ValueError:
+                continue
+    if not any(peer_address in network for network in trusted_networks):
+        return peer
+
+    forwarded_chain = [value.strip() for value in request.headers.get("X-Forwarded-For", "").split(",") if value.strip()]
+    for candidate in reversed(forwarded_chain + [peer]):
+        try:
+            candidate_address = ip_address(candidate)
+        except ValueError:
+            continue
+        if not any(candidate_address in network for network in trusted_networks):
+            return candidate
+    return peer
 
 
 @app.middleware("http")

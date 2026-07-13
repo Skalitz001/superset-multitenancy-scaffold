@@ -224,7 +224,7 @@ Value added: creates a deployable artifact instead of a local Python process.
 - [ ] Add SBOM generation and image signing if required by the deployment environment.
 - [x] Build and run the image in CI as the non-root user, including a read-only-rootfs, writable-`/tmp`, and migration smoke test.
 - [ ] Define graceful shutdown, request timeout, worker count, and maximum concurrency settings.
-- [ ] Trust forwarded headers only from the production reverse proxy network.
+- [~] Trust forwarded client addresses only from configured production reverse-proxy CIDRs; forwarded scheme/header policy and edge enforcement still require staging verification.
 
 Relevant current surfaces:
 

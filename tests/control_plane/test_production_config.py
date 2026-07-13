@@ -31,6 +31,7 @@ def test_production_settings_accept_non_development_values():
         tenant_superset_image="registry.example/superset@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         base_superset_auto_start=False,
         allowed_superset_hosts="*.superset.example.com",
+        trusted_proxy_cidrs="10.0.0.0/8",
     )
 
     assert settings.app_env == "production"
@@ -59,4 +60,5 @@ def test_production_settings_reject_unsafe_database_urls(database_url):
             tenant_superset_image="registry.example/superset@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
             base_superset_auto_start=False,
             allowed_superset_hosts="*.superset.example.com",
+            trusted_proxy_cidrs="10.0.0.0/8",
         )

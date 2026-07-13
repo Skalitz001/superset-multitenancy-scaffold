@@ -108,7 +108,7 @@ def test_provision_instance_success(mock_store_secret, mock_docker_provisioner_c
         event = db.query(AuditEvent).filter(AuditEvent.action == "instance.provisioning_started").one()
         audit_payload = json.loads(event.payload_json)
         assert audit_payload["correlation_id"] == "req-provision-123"
-        assert audit_payload["source_ip"] == "203.0.113.10"
+        assert audit_payload["source_ip"] == "testclient"
         assert audit_payload["user_agent"] == "control-plane-test"
 
         from src.control_plane.app.core.metrics import metrics_registry
