@@ -220,7 +220,7 @@ Value added: creates a deployable artifact instead of a local Python process.
 - [x] Add environment-specific config validation that fails startup on dev defaults.
 - [~] Pin the resolved runtime dependency set and run `pip-audit` against it in CI; hash-verified lock generation and broader image scanning remain pending.
 - [x] Split runtime dependencies from test/dev dependencies.
-- [~] Add CI gates for bytecode compilation, unit tests, dependency audit, and Docker image build; lint, type check, and production integration tests remain pending.
+- [~] Add CI gates for bytecode compilation, unit tests, dependency audit, Docker image build, and production Compose interpolation; lint, type check, and production integration tests remain pending.
 - [ ] Add SBOM generation and image signing if required by the deployment environment.
 - [x] Build and run the image in CI as the non-root user, including a read-only-rootfs, writable-`/tmp`, and migration smoke test.
 - [~] Define 5-second keep-alive and 30-second graceful-shutdown settings in the image and production Compose bundle; worker count, request timeout, and maximum concurrency remain deployment-tuned.

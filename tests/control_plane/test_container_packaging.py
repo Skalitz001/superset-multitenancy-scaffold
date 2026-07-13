@@ -30,3 +30,11 @@ def test_ci_runs_non_root_read_only_migration_smoke_test():
     assert "test -w /tmp" in workflow
     assert "python scripts/migrate_db.py" in workflow
     assert "python -m pip_audit --requirement requirements-runtime.lock" in workflow
+
+
+def test_ci_validates_the_production_compose_model():
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+
+    assert "production-compose:" in workflow
+    assert "CONTROL_PLANE_ENV_FILE: /dev/null" in workflow
+    assert "docker compose --file infra/docker/production/docker-compose.yml config --quiet" in workflow

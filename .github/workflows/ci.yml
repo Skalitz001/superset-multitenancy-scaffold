@@ -48,6 +48,18 @@ jobs:
           superset-multitenancy-control-plane:ci
           sh -ec 'test "$(id -u)" -ne 0 && test ! -w /app && test -w /tmp && python scripts/migrate_db.py'
 
+  production-compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate production Compose model
+        env:
+          CONTROL_PLANE_ENV_FILE: /dev/null
+          CONTROL_PLANE_IMAGE: registry.example/control-plane@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          PROXY_IMAGE: caddy@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          CONTROL_PLANE_HOST: control.example.com
+        run: docker compose --file infra/docker/production/docker-compose.yml config --quiet
+
   postgres-migrations:
     runs-on: ubuntu-latest
     services:

@@ -62,6 +62,9 @@ docker compose \
 plaintext secret values, no source mounts, no Docker socket mount, and the
 expected immutable image references before running `up`.
 
+CI runs the same Compose model validation with required image references and
+an external env-file path substituted, without pulling or starting services.
+
 The migration service must complete successfully before the application starts.
 The proxy waits for the application health check and is the only public
 service. `/readyz` remains the application-level migration-head gate.
