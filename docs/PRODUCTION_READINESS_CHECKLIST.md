@@ -126,7 +126,7 @@ Value added: makes deploys repeatable and protects control-plane state.
 - [x] Add optimistic locking and explicit state-transition guards for Superset instance lifecycle rows.
 - [ ] Add migration upgrade/downgrade tests against PostgreSQL, not only SQLite.
 - [ ] Add backup and restore runbook for the control-plane database.
-- [ ] Verify the deployed database is at the expected Alembic head before accepting traffic.
+- [x] Verify the deployed database is at the expected Alembic head before `/readyz` accepts traffic.
 - [ ] Use timezone-aware UTC columns and database-side timestamp defaults.
 - [ ] Configure connection health checks, pool limits, acquisition timeouts, and statement timeouts.
 

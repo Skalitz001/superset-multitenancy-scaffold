@@ -42,10 +42,24 @@ def test_readyz_checks_database(monkeypatch):
     from src.control_plane.app import main
 
     monkeypatch.setattr(main, "engine", _ReadyEngine())
+    monkeypatch.setattr(main, "database_schema_revision_state", lambda _connection: (("head",), ("head",)))
     client = TestClient(app)
     response = client.get("/readyz")
     assert response.status_code == 200
     assert response.json() == {"status": "ready"}
+
+
+def test_readyz_returns_503_when_database_schema_is_behind(monkeypatch):
+    from src.control_plane.app import main
+
+    monkeypatch.setattr(main, "engine", _ReadyEngine())
+    monkeypatch.setattr(main, "database_schema_revision_state", lambda _connection: ((), ("head",)))
+    client = TestClient(app)
+
+    response = client.get("/readyz")
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "database schema is not at the expected migration head"}
 
 
 def test_readyz_returns_503_when_database_unavailable(monkeypatch):

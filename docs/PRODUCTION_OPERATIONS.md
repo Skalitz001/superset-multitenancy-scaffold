@@ -100,6 +100,7 @@ RPO/RTO, and the trigger for adopting an orchestrator.
 
 - Use Alembic for control-plane schema changes; production must not call `Base.metadata.create_all()`.
 - Apply migrations through a one-shot deployment job before starting new app replicas.
+- Keep new replicas out of service while `/readyz` reports that the database is behind the Alembic head packaged with the application.
 - Test upgrades from empty database and from the previous released version.
 - Rollback policy:
   - Prefer forward fixes for schema-compatible bugs.

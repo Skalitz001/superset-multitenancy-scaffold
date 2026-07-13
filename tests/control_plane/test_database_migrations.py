@@ -7,6 +7,7 @@ from sqlalchemy import create_engine, inspect
 
 from scripts import init_db
 from src.control_plane.app.core.config import get_settings
+from src.control_plane.app.db.readiness import database_schema_revision_state
 
 
 def test_alembic_baseline_creates_complete_control_plane_schema(tmp_path, monkeypatch):
@@ -50,6 +51,21 @@ def test_alembic_baseline_creates_complete_control_plane_schema(tmp_path, monkey
         for constraint in inspector.get_unique_constraints("secrets")
     }
     assert "uq_secrets_target_name_version" in secret_unique_constraints
+
+    with engine.connect() as connection:
+        current_heads, expected_heads = database_schema_revision_state(connection)
+    assert current_heads == expected_heads == ("20260616_0001",)
+
+
+def test_unmigrated_database_is_not_at_alembic_head(tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{tmp_path / 'unmigrated.sqlite'}")
+    monkeypatch.chdir(tmp_path)
+
+    with engine.connect() as connection:
+        current_heads, expected_heads = database_schema_revision_state(connection)
+
+    assert current_heads == ()
+    assert expected_heads == ("20260616_0001",)
 
 
 def test_production_init_refuses_to_create_missing_schema(monkeypatch):

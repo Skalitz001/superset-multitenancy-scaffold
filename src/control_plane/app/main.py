@@ -13,6 +13,7 @@ from src.control_plane.app.core.config import get_settings
 from src.control_plane.app.core.logging import configure_logging
 from src.control_plane.app.core.metrics import metrics_registry
 from src.control_plane.app.core.request_context import new_request_id, new_span_id, new_trace_id, reset_request_id, reset_request_metadata, set_request_id, set_request_metadata, trace_id_from_traceparent
+from src.control_plane.app.db.readiness import database_schema_revision_state
 from src.control_plane.app.db.session import SessionLocal, engine
 from src.control_plane.app.models.entities import InstanceHealthCheck, SupersetInstance, Tenant
 from src.control_plane.app.provisioning.docker_provisioner import DockerProvisioner
@@ -99,6 +100,15 @@ def readyz():
     try:
         with engine.connect() as connection:
             connection.execute(text("select 1"))
+            current_heads, expected_heads = database_schema_revision_state(connection)
+            if current_heads != expected_heads:
+                log.warning(
+                    "database_schema_revision_mismatch",
+                    extra={"current_heads": current_heads, "expected_heads": expected_heads},
+                )
+                raise HTTPException(status_code=503, detail="database schema is not at the expected migration head")
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail="database not ready") from exc
     return {"status": "ready"}
