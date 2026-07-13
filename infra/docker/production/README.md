@@ -44,6 +44,11 @@ export PROXY_IMAGE='caddy@sha256:...'
 export CONTROL_PLANE_ENV_FILE='/run/secrets/control-plane.env'
 export CONTROL_PLANE_HOST='control.example.com'
 
+CONTROL_PLANE_IMAGE="$CONTROL_PLANE_IMAGE" \
+PROXY_IMAGE="$PROXY_IMAGE" \
+TENANT_SUPERSET_IMAGE='registry.example/superset@sha256:...' \
+python scripts/validate_production_images.py
+
 docker compose \
   --file infra/docker/production/docker-compose.yml \
   config

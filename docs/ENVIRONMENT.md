@@ -38,7 +38,7 @@ variables, image layers, and generated tenant directories are not secret stores.
 
 | Variable | Secret | Purpose | Production requirement |
 | --- | --- | --- | --- |
-| `TENANT_SUPERSET_IMAGE` | No | Image used for tenant Superset containers. | Pin to an immutable version or digest; do not use `latest`. |
+| `TENANT_SUPERSET_IMAGE` | No | Image used for tenant Superset containers. | In production, use a full `@sha256:<64-hex>` digest; tags and `latest` are rejected. |
 | `SUPERSET_APP_ENV` | No | Tenant Superset config mode. | Use `production` for production instances. |
 | `SUPERSET_SECRET_KEY` | Yes | Superset metadata secret encryption/signing key. | Strong, per environment/tenant as appropriate, stored in secret backend. |
 | `PREVIOUS_SECRET_KEY` | Yes | Prior Superset key during rotation. | Required during `superset re-encrypt-secrets` rotation. |
@@ -80,3 +80,9 @@ until startup validation and deployment templates consume them.
 
 Docker secret files may be used as a delivery mechanism, but the source of truth
 must remain a managed backend with rotation, access audit, and recovery controls.
+
+Before deploying the production Compose bundle, run
+`scripts/validate_production_images.py` with `CONTROL_PLANE_IMAGE`, `PROXY_IMAGE`,
+and `TENANT_SUPERSET_IMAGE` set to full digest references. This preflight is
+deliberately separate from secret delivery so image validation never requires
+loading the protected environment file into a shell.

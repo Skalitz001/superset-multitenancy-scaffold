@@ -1,8 +1,12 @@
 from functools import lru_cache
+import re
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from urllib.parse import urlsplit
+
+
+IMMUTABLE_IMAGE_REFERENCE = re.compile(r"^[^@\s]+@sha256:[0-9a-f]{64}$")
 
 
 class Settings(BaseSettings):
@@ -80,8 +84,8 @@ class Settings(BaseSettings):
             failures.append("TENANT_DATABASE_PASSWORD must be set to a non-development value")
         if self.base_superset_auto_start:
             failures.append("BASE_SUPERSET_AUTO_START must be disabled in production")
-        if self.tenant_superset_image.endswith(":latest"):
-            failures.append("TENANT_SUPERSET_IMAGE must be pinned to an immutable production tag")
+        if not IMMUTABLE_IMAGE_REFERENCE.fullmatch(self.tenant_superset_image.strip()):
+            failures.append("TENANT_SUPERSET_IMAGE must use an immutable sha256 digest in production")
         if not self.allowed_superset_hosts.strip():
             failures.append("ALLOWED_SUPERSET_HOSTS must define production Superset destinations")
         try:

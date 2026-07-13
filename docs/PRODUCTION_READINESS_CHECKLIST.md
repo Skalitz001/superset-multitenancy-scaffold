@@ -396,7 +396,7 @@ requiring Kubernetes. This target is appropriate when capacity fits on one host,
 planned maintenance is acceptable, and the documented host-loss RTO is acceptable.
 
 - [x] Create a separate production Compose bundle; never promote the current development Compose files.
-- [~] Use immutable, digest-pinned control-plane and proxy/Superset images built and scanned in CI; the bundle requires immutable references, while image signing/scanning evidence remains pending.
+- [x] Require immutable, digest-pinned control-plane, proxy, and tenant Superset image references; image signing/scanning remains a separate pending supply-chain control.
 - [ ] Remove source bind mounts, development flags, host-gateway shortcuts, and startup package installation.
 - [x] Put TLS and hostname routing behind a hardened Caddy reverse proxy in the production bundle.
 - [ ] Use stable tenant hostnames rather than generated host ports as external identity.

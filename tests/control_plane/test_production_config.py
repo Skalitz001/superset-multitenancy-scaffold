@@ -28,7 +28,7 @@ def test_production_settings_accept_non_development_values():
         vault_addr="https://vault.example.com",
         vault_token="prod-vault-token",
         tenant_database_password="tenant-db-password",
-        tenant_superset_image="registry.example/superset:2026.07.03",
+        tenant_superset_image="registry.example/superset@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         base_superset_auto_start=False,
         allowed_superset_hosts="*.superset.example.com",
     )
@@ -56,7 +56,7 @@ def test_production_settings_reject_unsafe_database_urls(database_url):
             vault_addr="https://vault.example.com",
             vault_token="prod-vault-token",
             tenant_database_password="tenant-db-password",
-            tenant_superset_image="registry.example/superset:2026.07.03",
+            tenant_superset_image="registry.example/superset@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
             base_superset_auto_start=False,
             allowed_superset_hosts="*.superset.example.com",
         )
