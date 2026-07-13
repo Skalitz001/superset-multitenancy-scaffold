@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from src.control_plane.app.core.request_context import request_context_payload
 from src.control_plane.app.models.entities import AuditEvent
+from src.control_plane.app.security.redaction import redact_payload
 
 logger = logging.getLogger("audit")
 
@@ -57,7 +58,7 @@ def record_audit_event(
     tenant_id: int | None = None,
     payload: dict | None = None,
 ) -> AuditEvent:
-    audit_payload = {**request_context_payload(), **(payload or {})}
+    audit_payload = redact_payload({**request_context_payload(), **(payload or {})})
     event = AuditEvent(
         tenant_id=tenant_id,
         actor_user_id=actor_user_id,

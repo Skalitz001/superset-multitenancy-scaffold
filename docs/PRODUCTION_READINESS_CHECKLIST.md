@@ -74,7 +74,7 @@ Value added: removes credential disclosure risk and enables key rotation.
 - [ ] Stop rendering long-lived secrets into generated compose/config files.
 - [ ] Stop saving generated admin/user passwords unless there is a defined credential retrieval and expiration policy.
 - [x] Add secret access audit events with actor, tenant, target, and purpose, without secret values.
-- [ ] Redact credentials from API errors, logs, generated files, and audit payloads.
+- [~] Redact credentials from API errors, structured logs, and audit payloads; generated-file secret removal remains pending.
 - [x] Add tests proving secret values are never returned by list/read endpoints.
 - [x] Revoke and remove both instance-admin and per-user credentials during instance deletion.
 - [x] Write generated files atomically with `0700` tenant directories and `0600` file permissions until long-lived secrets are removed from them.

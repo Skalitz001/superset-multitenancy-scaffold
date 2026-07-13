@@ -18,6 +18,7 @@ from src.control_plane.app.db.session import SessionLocal, engine
 from src.control_plane.app.models.entities import InstanceHealthCheck, SupersetInstance, Tenant
 from src.control_plane.app.provisioning.docker_provisioner import DockerProvisioner
 from src.control_plane.app.security.request_limits import RequestBodyLimitMiddleware
+from src.control_plane.app.security.redaction import redact_payload
 
 configure_logging()
 settings = get_settings()
@@ -45,6 +46,15 @@ async def stale_data_error_handler(_request: Request, _exc: StaleDataError):
     return JSONResponse(
         status_code=409,
         content={"detail": "Resource changed during this request; reload it and retry"},
+    )
+
+
+@app.exception_handler(HTTPException)
+async def http_exception_handler(_request: Request, exc: HTTPException):
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": redact_payload(exc.detail)},
+        headers=exc.headers,
     )
 
 

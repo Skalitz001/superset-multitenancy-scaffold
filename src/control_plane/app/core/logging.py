@@ -5,6 +5,7 @@ from pathlib import Path
 from pythonjsonlogger import jsonlogger
 
 from .config import get_settings
+from src.control_plane.app.security.redaction import redact_payload
 
 
 class JsonFormatter(jsonlogger.JsonFormatter):
@@ -12,6 +13,9 @@ class JsonFormatter(jsonlogger.JsonFormatter):
         super().add_fields(log_record, record, message_dict)
         log_record.setdefault("level", record.levelname)
         log_record.setdefault("logger", record.name)
+        redacted_fields = redact_payload(log_record)
+        log_record.clear()
+        log_record.update(redacted_fields)
 
 
 def configure_logging() -> None:
