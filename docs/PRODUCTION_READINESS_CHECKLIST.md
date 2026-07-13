@@ -67,8 +67,8 @@ Relevant current surfaces:
 
 Value added: removes credential disclosure risk and enables key rotation.
 
-- [ ] Replace local HMAC/XOR-style secret storage with KMS, Vault, AWS Secrets Manager, GCP Secret Manager, or equivalent.
-- [ ] Store only secret references in the control-plane database.
+- [x] Replace local HMAC/XOR-style secret storage with a Vault KV v2 adapter and fail-closed production validation; local storage remains development/legacy-only.
+- [x] Store only Vault secret references in the control-plane database when the managed production backend is enabled.
 - [ ] Add encryption-key versioning and rotation.
 - [ ] Add Superset `SECRET_KEY` rotation runbook using `PREVIOUS_SECRET_KEY` and `superset re-encrypt-secrets`.
 - [ ] Stop rendering long-lived secrets into generated compose/config files.

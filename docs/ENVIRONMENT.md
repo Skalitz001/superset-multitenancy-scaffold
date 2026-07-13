@@ -19,7 +19,13 @@ variables, image layers, and generated tenant directories are not secret stores.
 | `DATABASE_CONNECT_TIMEOUT_SECONDS` | No | PostgreSQL connection establishment timeout. | Defaults to `10`. |
 | `DATABASE_STATEMENT_TIMEOUT_MS` | No | PostgreSQL server-side timeout applied to each connection. | Defaults to `30000`; tune from measured production queries. |
 | `CONTROL_PLANE_API_KEY` | Yes | Legacy local API-key shim. | Replace with real auth before production; never use `dev-control-plane-key`. |
-| `SECRET_ENCRYPTION_KEY` | Yes | Current local secret encryption input. | Replace with KMS/Vault/cloud secret manager. |
+| `SECRET_BACKEND` | No | Secret storage provider. | Must be `vault` in production; `local` is development/legacy-only. |
+| `SECRET_ENCRYPTION_KEY` | Yes | Development-only legacy encryption input. | Never use as the production secret store; migrate legacy rows before enabling Vault-only production. |
+| `VAULT_ADDR` | No | HTTPS address of the Vault server. | Required in production; query strings and fragments are rejected. |
+| `VAULT_TOKEN` | Yes | Short-lived Vault authentication token delivered to the process. | Required in production; use a narrowly scoped policy and do not place it in Compose YAML or command arguments. |
+| `VAULT_MOUNT` | No | Vault KV v2 mount name. | Defaults to `secret`; use only the approved mount. |
+| `VAULT_NAMESPACE` | No | Optional Vault Enterprise namespace. | Set only when the deployment uses Vault namespaces. |
+| `VAULT_TIMEOUT_SECONDS` | No | Vault client request timeout. | Defaults to `5`; keep bounded. |
 | `LOG_LEVEL` | No | Application log level. | Prefer `INFO`; use structured stdout collection. |
 | `LOG_DIR` | No | Local file log directory. | Prefer stdout in containers; file logs are local-dev only. |
 | `ALLOWED_DATA_SOURCE_HOSTS` | No | Comma-separated host allowlist for Superset data-source creation. | Set explicitly for production data-source egress policy. |

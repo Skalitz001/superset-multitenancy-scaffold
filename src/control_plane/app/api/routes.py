@@ -56,7 +56,7 @@ from src.control_plane.app.security.auth import Actor, get_current_actor, requir
 from src.control_plane.app.security.hierarchy import ADMIN_RANK, can_assign_role, can_manage_tenant, get_descendant_tenant_ids, get_highest_scope_rank, has_global_super_admin
 from src.control_plane.app.services.audit import record_audit_event
 from src.control_plane.app.services.instance_lifecycle import allowed_instance_transitions
-from src.control_plane.app.services.secrets import load_superset_admin_secret, store_superset_admin_secret, store_superset_user_secret
+from src.control_plane.app.services.secrets import delete_secret_reference, load_superset_admin_secret, store_superset_admin_secret, store_superset_user_secret
 from src.control_plane.app.services.superset_permission_sync import copy_superset_role_permissions_local
 from src.control_plane.app.services.superset_sync import BASE_ROLE_BY_PLATFORM_ROLE, sync_control_plane_user_to_superset, tenant_role_name, username_from_email
 
@@ -134,7 +134,7 @@ def _deprovision_instance_resources(instance: SupersetInstance, tenant: Tenant) 
 
 
 def _delete_instance_secrets(db: Session, instance: SupersetInstance) -> int:
-    return db.query(Secret).filter(
+    secrets = db.query(Secret).filter(
         or_(
             and_(
                 Secret.target_type == "superset_instance",
@@ -145,7 +145,11 @@ def _delete_instance_secrets(db: Session, instance: SupersetInstance) -> int:
                 Secret.target_id.startswith(f"{instance.id}:"),
             ),
         ),
-    ).delete(synchronize_session=False)
+    ).all()
+    for secret in secrets:
+        delete_secret_reference(secret.ciphertext)
+        db.delete(secret)
+    return len(secrets)
 
 
 def _require_instance_context(

@@ -9,7 +9,9 @@ def test_production_settings_reject_development_defaults():
 
     message = str(exc.value)
     assert "CONTROL_PLANE_API_KEY" in message
-    assert "SECRET_ENCRYPTION_KEY" in message
+    assert "SECRET_BACKEND" in message
+    assert "VAULT_ADDR" in message
+    assert "VAULT_TOKEN" in message
     assert "TENANT_DATABASE_PASSWORD" in message
     assert "BASE_SUPERSET_AUTO_START" in message
     assert "TENANT_SUPERSET_IMAGE" in message
@@ -22,7 +24,9 @@ def test_production_settings_accept_non_development_values():
         app_env="production",
         database_url="postgresql+psycopg://control:strong-password@control-plane-db:5432/control",
         control_plane_api_key="prod-control-plane-key",
-        secret_encryption_key="prod-secret-encryption-key",
+        secret_backend="vault",
+        vault_addr="https://vault.example.com",
+        vault_token="prod-vault-token",
         tenant_database_password="tenant-db-password",
         tenant_superset_image="registry.example/superset:2026.07.03",
         base_superset_auto_start=False,
@@ -48,7 +52,9 @@ def test_production_settings_reject_unsafe_database_urls(database_url):
             app_env="production",
             database_url=database_url,
             control_plane_api_key="prod-control-plane-key",
-            secret_encryption_key="prod-secret-encryption-key",
+            secret_backend="vault",
+            vault_addr="https://vault.example.com",
+            vault_token="prod-vault-token",
             tenant_database_password="tenant-db-password",
             tenant_superset_image="registry.example/superset:2026.07.03",
             base_superset_auto_start=False,

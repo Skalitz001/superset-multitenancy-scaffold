@@ -2,6 +2,7 @@ from functools import lru_cache
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
+from urllib.parse import urlsplit
 
 
 class Settings(BaseSettings):
@@ -18,7 +19,13 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     log_dir: str = "./logs"
     control_plane_api_key: str = "dev-control-plane-key"
+    secret_backend: str = "local"
     secret_encryption_key: str = "dev-secret-encryption-key-change-me"
+    vault_addr: str = ""
+    vault_token: str = ""
+    vault_mount: str = "secret"
+    vault_namespace: str = ""
+    vault_timeout_seconds: int = Field(default=5, ge=1, le=30)
     tenant_superset_image: str = "superset-superset:latest"
     tenant_superset_dev_root: str = "/home/desktop/superset"
     tenant_database_host: str = "superset-db-1"
@@ -45,8 +52,20 @@ class Settings(BaseSettings):
         failures = []
         if self.control_plane_api_key in {"", "dev-control-plane-key"}:
             failures.append("CONTROL_PLANE_API_KEY must be set to a non-development value")
-        if self.secret_encryption_key in {"", "dev-secret-encryption-key-change-me"}:
-            failures.append("SECRET_ENCRYPTION_KEY must be set to a non-development value")
+        if self.secret_backend.strip().lower() != "vault":
+            failures.append("SECRET_BACKEND must be vault in production")
+        vault_url = urlsplit(self.vault_addr)
+        if (
+            vault_url.scheme != "https"
+            or not vault_url.netloc
+            or vault_url.query
+            or vault_url.fragment
+        ):
+            failures.append("VAULT_ADDR must be an HTTPS URL without query or fragment data")
+        if not self.vault_token.strip():
+            failures.append("VAULT_TOKEN must be set in production")
+        if not self.vault_mount or any(character not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for character in self.vault_mount):
+            failures.append("VAULT_MOUNT must contain only letters, numbers, underscores, and hyphens")
         try:
             database_url = make_url(self.database_url)
         except Exception:
