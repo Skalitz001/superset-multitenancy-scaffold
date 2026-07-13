@@ -39,7 +39,14 @@ jobs:
           context: .
           file: Dockerfile
           push: false
+          load: true
           tags: superset-multitenancy-control-plane:ci
+      - name: Smoke test the non-root image
+        run: >-
+          docker run --rm --read-only --tmpfs /tmp --user controlplane
+          --env DATABASE_URL=sqlite:////tmp/control-plane-smoke.sqlite
+          superset-multitenancy-control-plane:ci
+          sh -ec 'test "$(id -u)" -ne 0 && test ! -w /app && test -w /tmp && python scripts/migrate_db.py'
 
   postgres-migrations:
     runs-on: ubuntu-latest

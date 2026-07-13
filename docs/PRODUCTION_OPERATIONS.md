@@ -98,6 +98,11 @@ The repository's reference artifact is [the hardened Docker production bundle](.
 6. Upgrade by staging a canary tenant, running Superset migrations, validating dashboards/assets, then rolling forward tenant batches.
 7. Keep rollback images and database backups available until post-upgrade validation is complete.
 
+The control-plane CI image gate also runs the built image as the non-root
+`controlplane` user with a read-only root filesystem, a writable `/tmp`, and an
+Alembic migration against a disposable SQLite database. This catches runtime
+filesystem assumptions before an image is promoted.
+
 ## Database Migrations and Rollback
 
 - Use Alembic for control-plane schema changes; production must not call `Base.metadata.create_all()`.
