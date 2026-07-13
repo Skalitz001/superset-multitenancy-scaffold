@@ -124,7 +124,7 @@ Value added: makes deploys repeatable and protects control-plane state.
 - [x] Use explicit `ON DELETE RESTRICT` for control-plane foreign keys and document soft deletion for tenants and instances.
 - [x] Add `updated_at` where lifecycle state can change.
 - [x] Add optimistic locking and explicit state-transition guards for Superset instance lifecycle rows.
-- [ ] Add migration upgrade/downgrade tests against PostgreSQL, not only SQLite.
+- [x] Add migration upgrade/downgrade tests against PostgreSQL in the CI service job, alongside SQLite schema checks.
 - [x] Add [backup and restore runbook](CONTROL_PLANE_BACKUP_RESTORE.md) for the control-plane database, including isolated restore verification.
 - [x] Verify the deployed database is at the expected Alembic head before `/readyz` accepts traffic.
 - [x] Use timezone-aware UTC columns and database-side timestamp defaults.

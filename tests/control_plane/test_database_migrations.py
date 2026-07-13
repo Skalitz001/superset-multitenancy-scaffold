@@ -1,3 +1,4 @@
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -107,6 +108,43 @@ def test_alembic_baseline_creates_complete_control_plane_schema(tmp_path, monkey
     with engine.connect() as connection:
         current_heads, expected_heads = database_schema_revision_state(connection)
     assert current_heads == expected_heads == ("20260616_0001",)
+
+
+def test_alembic_upgrade_and_downgrade_against_postgresql(monkeypatch):
+    database_url = os.getenv("CONTROL_PLANE_POSTGRES_URL")
+    if not database_url:
+        pytest.skip("CONTROL_PLANE_POSTGRES_URL is not configured")
+
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    get_settings.cache_clear()
+    try:
+        alembic_config = Config("alembic.ini")
+        command.upgrade(alembic_config, "head")
+        engine = create_engine(database_url)
+        inspector = inspect(engine)
+
+        assert set(inspector.get_table_names()) >= init_db.REQUIRED_TABLES | {"alembic_version"}
+        foreign_keys = [
+            foreign_key
+            for table in init_db.REQUIRED_TABLES
+            for foreign_key in inspector.get_foreign_keys(table)
+        ]
+        assert foreign_keys
+        assert all(
+            foreign_key.get("options", {}).get("ondelete") == "RESTRICT"
+            for foreign_key in foreign_keys
+        )
+        timestamp = {
+            column["name"]: column
+            for column in inspector.get_columns("audit_events")
+        }["created_at"]
+        assert timestamp["type"].timezone is True
+        assert timestamp["default"] is not None
+
+        command.downgrade(alembic_config, "base")
+        assert not init_db.REQUIRED_TABLES.intersection(inspect(engine).get_table_names())
+    finally:
+        get_settings.cache_clear()
 
 
 def test_unmigrated_database_is_not_at_alembic_head(tmp_path, monkeypatch):

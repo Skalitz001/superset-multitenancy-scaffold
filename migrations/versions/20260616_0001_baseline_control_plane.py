@@ -16,10 +16,6 @@ status_enum = sa.Enum("requested", "provisioning", "active", "suspended", "disab
 
 
 def upgrade() -> None:
-    bind = op.get_bind()
-    if bind.dialect.name == "postgresql":
-        status_enum.create(bind, checkfirst=True)
-
     op.create_table(
         "users",
         sa.Column("id", sa.Integer(), primary_key=True),
