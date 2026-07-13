@@ -80,6 +80,13 @@ ALLOWED_DATA_SOURCE_SCHEMES = {
     "trino",
     "presto",
 }
+
+
+def require_non_production_route() -> None:
+    if get_settings().app_env.lower() in {"prod", "production"}:
+        raise HTTPException(status_code=404, detail="Not found")
+
+
 BLOCKED_DATA_SOURCE_HOSTS = {
     "localhost",
     "ip6-localhost",
@@ -727,7 +734,12 @@ def delete_role_assignment(assignment_id: int, db: Session = Depends(get_db), ac
     return {"id": assignment_id, "deleted": True}
 
 
-@router.post("/provisioning/dry-run", tags=["tenant-admin"])
+@router.post(
+    "/provisioning/dry-run",
+    tags=["tenant-admin"],
+    dependencies=[Depends(require_non_production_route)],
+    include_in_schema=False,
+)
 def provisioning_dry_run(payload: ProvisioningDryRunRequest, actor: Actor = Depends(get_current_actor)):
     provisioner = SupersetProvisioner()
     plan = provisioner.build_plan(tenant_slug=payload.tenant_slug, deployment_type=payload.deployment_type)
@@ -768,7 +780,12 @@ def superset_security_context(tenant_slug: str, db: Session = Depends(get_db), _
     }
 
 
-@router.post("/superset/health", tags=["platform-admin"])
+@router.post(
+    "/superset/health",
+    tags=["platform-admin"],
+    dependencies=[Depends(require_non_production_route)],
+    include_in_schema=False,
+)
 def superset_health(payload: SupersetHealthRequest, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     _require_global_super_admin(db, actor)
     client = SupersetClient(payload.base_url)
@@ -778,7 +795,12 @@ def superset_health(payload: SupersetHealthRequest, db: Session = Depends(get_db
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/superset/login-probe", tags=["platform-admin"])
+@router.post(
+    "/superset/login-probe",
+    tags=["platform-admin"],
+    dependencies=[Depends(require_non_production_route)],
+    include_in_schema=False,
+)
 def superset_login_probe(payload: SupersetLoginProbeRequest, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     _require_global_super_admin(db, actor)
     client = SupersetClient(payload.base_url)
@@ -797,7 +819,12 @@ def superset_login_probe(payload: SupersetLoginProbeRequest, db: Session = Depen
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.post("/superset/admin-probe", tags=["platform-admin"])
+@router.post(
+    "/superset/admin-probe",
+    tags=["platform-admin"],
+    dependencies=[Depends(require_non_production_route)],
+    include_in_schema=False,
+)
 def superset_admin_probe(payload: SupersetAdminProbeRequest, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     _require_global_super_admin(db, actor)
     client = SupersetClient(payload.base_url)
@@ -962,6 +989,8 @@ def wait_for_superset_admin_login(
 
 
 def ensure_saved_docker_admin_secret(db: Session, instance: SupersetInstance, actor_user_id: int) -> None:
+    if get_settings().app_env.lower() in {"prod", "production"}:
+        return
     existing = (
         db.query(Secret)
         .filter(
@@ -1467,7 +1496,13 @@ def create_superset_chart(payload: SupersetChartCreate, db: Session = Depends(ge
     return {"instance_id": instance.id, "result": result}
 
 
-@router.post("/superset/sync-role-permissions-local", response_model=SupersetRolePermissionSyncResponse, tags=["tenant-admin"])
+@router.post(
+    "/superset/sync-role-permissions-local",
+    response_model=SupersetRolePermissionSyncResponse,
+    tags=["tenant-admin"],
+    dependencies=[Depends(require_non_production_route)],
+    include_in_schema=False,
+)
 def sync_superset_role_permissions_local(payload: SupersetRolePermissionSyncRequest, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     instance = db.get(SupersetInstance, payload.instance_id)
     if not instance:
@@ -1497,7 +1532,14 @@ def sync_superset_role_permissions_local(payload: SupersetRolePermissionSyncRequ
     return {"instance_id": instance.id, **sync_result}
 
 
-@router.post("/provisioning/prepare-local", response_model=InstanceRead, status_code=201, tags=["tenant-admin"])
+@router.post(
+    "/provisioning/prepare-local",
+    response_model=InstanceRead,
+    status_code=201,
+    tags=["tenant-admin"],
+    dependencies=[Depends(require_non_production_route)],
+    include_in_schema=False,
+)
 def prepare_local_superset_instance(payload: LocalProvisionPrepareRequest, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     tenant = db.get(Tenant, payload.tenant_id)
     if not tenant:
@@ -1828,7 +1870,12 @@ def deprovision_instance(
     return instance
 
 
-@router.get("/instances/{instance_id}/containers", tags=["tenant-admin"])
+@router.get(
+    "/instances/{instance_id}/containers",
+    tags=["tenant-admin"],
+    dependencies=[Depends(require_non_production_route)],
+    include_in_schema=False,
+)
 def get_instance_containers(
     instance_id: int,
     db: Session = Depends(get_db),

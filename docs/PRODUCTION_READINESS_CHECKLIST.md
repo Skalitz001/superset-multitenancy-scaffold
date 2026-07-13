@@ -149,7 +149,7 @@ Value added: prevents cross-tenant data exposure and limits blast radius.
 - [x] Add route-level tests for cross-tenant read and write denial.
 - [x] Add OpenAPI tags/metadata marking public, tenant-admin, platform-admin, and service-only routes.
 - [ ] Add explicit policy checks to user creation and validate tenant/instance owner references against actor scope.
-- [ ] Disable local filesystem, Docker inspection, and development-probe routes in production.
+- [x] Disable and hide local filesystem, direct permission sync, Docker inspection, dry-run, and development-probe routes in production.
 - [x] Add schema-boundary constraints and enforce configured whole-request byte limits for both declared and streamed bodies.
 
 Relevant current surfaces:

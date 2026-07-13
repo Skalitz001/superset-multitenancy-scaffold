@@ -49,6 +49,10 @@ variables, image layers, and generated tenant directories are not secret stores.
 
 `TENANT_SUPERSET_DEV_ROOT`, `BASE_SUPERSET_COMPOSE_DIR`, `BASE_SUPERSET_COMPOSE_FILE`, and `BASE_SUPERSET_SERVICES` are for local Docker Compose workflows. They should not be required by production deployment manifests.
 
+Production mode returns `404` for local preparation, direct local permission sync,
+arbitrary Superset probes, provisioning dry runs, and raw container inspection.
+It also disables recovery of admin passwords from rendered Compose files.
+
 ## Production Docker Configuration Contract
 
 The hardened Docker deployment requires the following settings or equivalent
