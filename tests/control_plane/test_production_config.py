@@ -17,6 +17,7 @@ def test_production_settings_reject_development_defaults():
     assert "TENANT_SUPERSET_IMAGE" in message
     assert "ALLOWED_SUPERSET_HOSTS" in message
     assert "DATABASE_URL" in message
+    assert "TENANT_SUPERSET_VERSION" in message
 
 
 def test_production_settings_accept_non_development_values():
@@ -32,6 +33,7 @@ def test_production_settings_accept_non_development_values():
         base_superset_auto_start=False,
         allowed_superset_hosts="*.superset.example.com",
         trusted_proxy_cidrs="10.0.0.0/8",
+        tenant_superset_version="3.1.0",
     )
 
     assert settings.app_env == "production"

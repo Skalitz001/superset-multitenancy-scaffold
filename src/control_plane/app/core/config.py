@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     vault_namespace: str = ""
     vault_timeout_seconds: int = Field(default=5, ge=1, le=30)
     tenant_superset_image: str = "superset-superset:latest"
+    tenant_superset_version: str = ""
     tenant_superset_dev_root: str = "/home/desktop/superset"
     tenant_database_host: str = "superset-db-1"
     tenant_database_port: str = "5432"
@@ -92,6 +93,8 @@ class Settings(BaseSettings):
             failures.append("BASE_SUPERSET_AUTO_START must be disabled in production")
         if not IMMUTABLE_IMAGE_REFERENCE.fullmatch(self.tenant_superset_image.strip()):
             failures.append("TENANT_SUPERSET_IMAGE must use an immutable sha256 digest in production")
+        if not self.tenant_superset_version.strip():
+            failures.append("TENANT_SUPERSET_VERSION must identify the deployed Superset application version")
         if not self.allowed_superset_hosts.strip():
             failures.append("ALLOWED_SUPERSET_HOSTS must define production Superset destinations")
         if not self.trusted_proxy_cidrs.strip():

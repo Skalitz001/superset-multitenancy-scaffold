@@ -232,6 +232,7 @@ def test_production_provisioning_keeps_secrets_in_external_env_file(mock_run, mo
     monkeypatch.setenv("VAULT_TOKEN", "production-vault-token")
     monkeypatch.setenv("TENANT_DATABASE_PASSWORD", "production-tenant-db-password")
     monkeypatch.setenv("TENANT_SUPERSET_IMAGE", digest)
+    monkeypatch.setenv("TENANT_SUPERSET_VERSION", "3.1.0")
     monkeypatch.setenv("BASE_SUPERSET_AUTO_START", "false")
     monkeypatch.setenv("ALLOWED_SUPERSET_HOSTS", "*.superset.example.com")
     monkeypatch.setenv("TRUSTED_PROXY_CIDRS", "10.0.0.0/8")

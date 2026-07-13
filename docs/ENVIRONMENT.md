@@ -44,6 +44,7 @@ variables, image layers, and generated tenant directories are not secret stores.
 | Variable | Secret | Purpose | Production requirement |
 | --- | --- | --- | --- |
 | `TENANT_SUPERSET_IMAGE` | No | Image used for tenant Superset containers. | In production, use a full `@sha256:<64-hex>` digest; tags and `latest` are rejected. |
+| `TENANT_SUPERSET_VERSION` | No | Superset application version recorded on provisioned instances. | Required in production and must match the built image release evidence. |
 | `SUPERSET_APP_ENV` | No | Tenant Superset config mode. | Use `production` for production instances. |
 | `SUPERSET_SECRET_KEY` | Yes | Superset metadata secret encryption/signing key. | Strong, per environment/tenant as appropriate, stored in secret backend. |
 | `PREVIOUS_SECRET_KEY` | Yes | Prior Superset key during rotation. | Required during `superset re-encrypt-secrets` rotation. |

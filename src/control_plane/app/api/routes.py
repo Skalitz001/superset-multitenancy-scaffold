@@ -1399,7 +1399,7 @@ def launch_superset_access(
             url=f"http://localhost:{port}",
             metadata_db_ref=None,
             status=Status.provisioning,
-            version="3.1.0",
+            version=get_settings().tenant_superset_version or None,
         )
         db.add(instance)
         db.commit()
@@ -1931,7 +1931,7 @@ def provision_instance(
         url=f"http://localhost:{port}",
         metadata_db_ref=None,
         status=Status.provisioning,
-        version="3.1.0"
+        version=get_settings().tenant_superset_version or None,
     )
     db.add(instance)
     db.flush()

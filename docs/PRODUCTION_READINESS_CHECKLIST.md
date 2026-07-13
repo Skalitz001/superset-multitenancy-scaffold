@@ -197,7 +197,7 @@ half-created tenants, and invisible background failures.
 - [ ] Add retry policies with backoff and terminal failure states.
 - [ ] Add compensating cleanup for failed DB creation, config rendering, Superset init, and user sync.
 - [ ] Stop using generated host ports as production routing identity.
-- [ ] Record the actual Superset image/app version instead of hardcoded `3.1.0`.
+- [~] Record the configured `TENANT_SUPERSET_VERSION` on provisioned instances instead of hardcoded `3.1.0`; verifying it against image contents and release evidence remains pending.
 - [ ] Add admin-secret bootstrap through a service account or one-time setup job, not a reusable admin password.
 - [ ] Add integration tests for duplicate requests, failure during each step, retry, and deprovision.
 - [ ] Reserve ports, database names, Redis/queue assignments, and hostnames in database rows protected by unique constraints.
