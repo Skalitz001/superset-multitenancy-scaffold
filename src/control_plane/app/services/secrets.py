@@ -3,7 +3,7 @@ import hashlib
 import hmac
 import os
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
@@ -90,7 +90,7 @@ def store_superset_admin_secret(
         key_version=_next_secret_version(db, target_type=target_type, target_id=target_id, name=name),
         ciphertext=encrypt_secret_value(f"{username}\n{provider}\n{password}"),
         created_by=actor_user_id,
-        rotated_at=datetime.utcnow(),
+        rotated_at=datetime.now(UTC),
     )
     db.add(secret)
     db.commit()
@@ -177,7 +177,7 @@ def store_superset_user_secret(
         key_version=_next_secret_version(db, target_type=target_type, target_id=target_id, name=name),
         ciphertext=encrypt_secret_value(f"{username}\n{provider}\n{password}\n{instance.url}"),
         created_by=actor_user_id,
-        rotated_at=datetime.utcnow(),
+        rotated_at=datetime.now(UTC),
     )
     db.add(secret)
     db.commit()

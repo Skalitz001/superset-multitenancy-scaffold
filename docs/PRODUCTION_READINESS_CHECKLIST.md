@@ -127,7 +127,7 @@ Value added: makes deploys repeatable and protects control-plane state.
 - [ ] Add migration upgrade/downgrade tests against PostgreSQL, not only SQLite.
 - [x] Add [backup and restore runbook](CONTROL_PLANE_BACKUP_RESTORE.md) for the control-plane database, including isolated restore verification.
 - [x] Verify the deployed database is at the expected Alembic head before `/readyz` accepts traffic.
-- [ ] Use timezone-aware UTC columns and database-side timestamp defaults.
+- [x] Use timezone-aware UTC columns and database-side timestamp defaults.
 - [x] Configure connection health checks, bounded pools, acquisition/connect timeouts, recycling, and PostgreSQL statement timeouts.
 
 Relevant current surfaces:

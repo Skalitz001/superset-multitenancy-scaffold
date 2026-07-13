@@ -11,6 +11,16 @@ from src.control_plane.app.db.readiness import database_schema_revision_state
 from src.control_plane.app.db.session import Base
 from src.control_plane.app.models import entities  # noqa: F401
 
+TIMESTAMP_COLUMNS = {
+    "users": ("created_at",),
+    "tenants": ("created_at", "updated_at"),
+    "user_tenant_roles": ("created_at",),
+    "superset_instances": ("created_at", "updated_at"),
+    "secrets": ("created_at", "rotated_at"),
+    "instance_health_checks": ("checked_at",),
+    "audit_events": ("created_at",),
+}
+
 
 def test_control_plane_model_foreign_keys_are_restrictive():
     foreign_keys = [
@@ -22,6 +32,16 @@ def test_control_plane_model_foreign_keys_are_restrictive():
 
     assert foreign_keys
     assert all(ondelete == "RESTRICT" for _, _, _, ondelete in foreign_keys)
+
+
+def test_control_plane_model_timestamps_are_utc_and_database_defaulted():
+    for table_name, column_names in TIMESTAMP_COLUMNS.items():
+        table = Base.metadata.tables[table_name]
+        for column_name in column_names:
+            column = table.columns[column_name]
+            assert column.type.timezone is True
+            if column_name != "rotated_at":
+                assert column.server_default is not None
 
 
 def test_alembic_baseline_creates_complete_control_plane_schema(tmp_path, monkeypatch):
@@ -64,6 +84,13 @@ def test_alembic_baseline_creates_complete_control_plane_schema(tmp_path, monkey
         foreign_key.get("options", {}).get("ondelete") == "RESTRICT"
         for foreign_key in foreign_keys
     )
+
+    for table_name, column_names in TIMESTAMP_COLUMNS.items():
+        columns = {column["name"]: column for column in inspector.get_columns(table_name)}
+        for column_name in column_names:
+            assert columns[column_name]["type"] is not None
+            if column_name != "rotated_at":
+                assert columns[column_name]["default"] is not None
 
     unique_constraints = {
         constraint["name"]

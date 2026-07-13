@@ -28,7 +28,7 @@ def upgrade() -> None:
         sa.Column("status", status_enum, nullable=False),
         sa.Column("external_identity_id", sa.String(length=255), nullable=True),
         sa.Column("created_by", sa.Integer(), sa.ForeignKey("users.id", ondelete="RESTRICT"), nullable=True),
-        sa.Column("created_at", sa.DateTime(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("CURRENT_TIMESTAMP"), nullable=False),
     )
     op.create_index("ix_users_email", "users", ["email"], unique=True)
 
@@ -41,8 +41,8 @@ def upgrade() -> None:
         sa.Column("owner_user_id", sa.Integer(), sa.ForeignKey("users.id", ondelete="RESTRICT"), nullable=True),
         sa.Column("status", status_enum, nullable=False),
         sa.Column("created_by", sa.Integer(), sa.ForeignKey("users.id", ondelete="RESTRICT"), nullable=True),
-        sa.Column("created_at", sa.DateTime(), nullable=False),
-        sa.Column("updated_at", sa.DateTime(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("CURRENT_TIMESTAMP"), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("CURRENT_TIMESTAMP"), nullable=False),
     )
     op.create_index("ix_tenants_slug", "tenants", ["slug"], unique=True)
     op.create_index("ix_tenants_parent_status", "tenants", ["parent_tenant_id", "status"])
@@ -64,7 +64,7 @@ def upgrade() -> None:
         sa.Column("tenant_id", sa.Integer(), sa.ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False),
         sa.Column("role_id", sa.Integer(), sa.ForeignKey("platform_roles.id", ondelete="RESTRICT"), nullable=False),
         sa.Column("assigned_by", sa.Integer(), sa.ForeignKey("users.id", ondelete="RESTRICT"), nullable=True),
-        sa.Column("created_at", sa.DateTime(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("CURRENT_TIMESTAMP"), nullable=False),
         sa.UniqueConstraint("user_id", "tenant_id", "role_id", name="uq_user_tenant_roles_user_tenant_role"),
     )
     op.create_index("ix_user_tenant_roles_tenant_role", "user_tenant_roles", ["tenant_id", "role_id"])
@@ -79,8 +79,8 @@ def upgrade() -> None:
         sa.Column("metadata_db_ref", sa.String(length=500), nullable=True),
         sa.Column("status", status_enum, nullable=False),
         sa.Column("version", sa.String(length=50), nullable=True),
-        sa.Column("created_at", sa.DateTime(), nullable=False),
-        sa.Column("updated_at", sa.DateTime(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("CURRENT_TIMESTAMP"), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("CURRENT_TIMESTAMP"), nullable=False),
         sa.Column("row_version", sa.Integer(), nullable=False),
     )
     op.create_index("ix_superset_instances_tenant_id", "superset_instances", ["tenant_id"])
@@ -96,8 +96,8 @@ def upgrade() -> None:
         sa.Column("ciphertext", sa.Text(), nullable=False),
         sa.Column("key_version", sa.Integer(), nullable=False),
         sa.Column("created_by", sa.Integer(), sa.ForeignKey("users.id", ondelete="RESTRICT"), nullable=True),
-        sa.Column("created_at", sa.DateTime(), nullable=False),
-        sa.Column("rotated_at", sa.DateTime(), nullable=True),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("CURRENT_TIMESTAMP"), nullable=False),
+        sa.Column("rotated_at", sa.DateTime(timezone=True), nullable=True),
         sa.UniqueConstraint("target_type", "target_id", "name", "key_version", name="uq_secrets_target_name_version"),
     )
     op.create_index("ix_secrets_target_type", "secrets", ["target_type"])
@@ -113,7 +113,7 @@ def upgrade() -> None:
         sa.Column("status", sa.String(length=50), nullable=False),
         sa.Column("latency_ms", sa.Integer(), nullable=True),
         sa.Column("detail_json", sa.Text(), nullable=False),
-        sa.Column("checked_at", sa.DateTime(), nullable=False),
+        sa.Column("checked_at", sa.DateTime(timezone=True), server_default=sa.text("CURRENT_TIMESTAMP"), nullable=False),
     )
     op.create_index("ix_instance_health_checks_instance_id", "instance_health_checks", ["instance_id"])
     op.create_index("ix_instance_health_checks_status", "instance_health_checks", ["status"])
@@ -128,7 +128,7 @@ def upgrade() -> None:
         sa.Column("target_type", sa.String(length=120), nullable=False),
         sa.Column("target_id", sa.String(length=120), nullable=False),
         sa.Column("payload_json", sa.Text(), nullable=False),
-        sa.Column("created_at", sa.DateTime(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("CURRENT_TIMESTAMP"), nullable=False),
     )
     op.create_index("ix_audit_events_action", "audit_events", ["action"])
     op.create_index("ix_audit_events_tenant_created", "audit_events", ["tenant_id", "created_at"])

@@ -103,6 +103,7 @@ RPO/RTO, and the trigger for adopting an orchestrator.
 - Keep new replicas out of service while `/readyz` reports that the database is behind the Alembic head packaged with the application.
 - Test upgrades from empty database and from the previous released version.
 - Control-plane foreign keys use `ON DELETE RESTRICT`. Tenant and instance lifecycle APIs use soft deletion; hard deletes require an explicit, reviewed retention migration that handles audit events, secrets, role assignments, and health history.
+- Control-plane timestamps are stored as timezone-aware UTC values with database-side creation defaults; operational comparisons and reports must use UTC.
 - Use [the control-plane backup and restore runbook](CONTROL_PLANE_BACKUP_RESTORE.md) for scheduled dumps, isolated restore drills, checksum verification, and recovery evidence.
 - Rollback policy:
   - Prefer forward fixes for schema-compatible bugs.
