@@ -1,7 +1,19 @@
+import socket
 from unittest import mock
+
+import pytest
 
 from src.control_plane.app.core.request_context import reset_request_id, reset_request_metadata, set_request_id, set_request_metadata
 from src.control_plane.app.integrations.superset_client import SupersetClient, SupersetCredentials
+from src.control_plane.app.security import outbound_url
+
+
+@pytest.fixture(autouse=True)
+def resolve_superset_example(monkeypatch):
+    def resolve(host, port, *, type):
+        return [(socket.AF_INET, type, socket.IPPROTO_TCP, "", ("93.184.216.34", port))]
+
+    monkeypatch.setattr(outbound_url.socket, "getaddrinfo", resolve)
 
 
 def test_create_database_disables_write_capable_sql_lab_features_by_default():
@@ -103,3 +115,5 @@ def test_health_and_login_propagate_trace_context():
 
     assert get.call_args.kwargs["headers"]["traceparent"].startswith("00-abcdefabcdefabcdefabcdefabcdefab-")
     assert post.call_args.kwargs["headers"]["traceparent"].startswith("00-abcdefabcdefabcdefabcdefabcdefab-")
+    assert get.call_args.kwargs["follow_redirects"] is False
+    assert post.call_args.kwargs["follow_redirects"] is False

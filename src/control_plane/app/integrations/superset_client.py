@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 
 from src.control_plane.app.core.request_context import get_request_id, get_trace_id, outbound_context_headers
+from src.control_plane.app.security.outbound_url import SupersetURLPolicyError, validate_superset_base_url
 
 log = logging.getLogger("control_plane.superset_client")
 
@@ -46,12 +47,19 @@ class SupersetClient:
         self.timeout = timeout
         self._cookies: httpx.Cookies | None = None
 
+    def _url(self, path: str) -> str:
+        try:
+            base_url = validate_superset_base_url(self.base_url, resolve_dns=True)
+        except SupersetURLPolicyError as exc:
+            raise SupersetClientError(str(exc)) from exc
+        return f"{base_url}{path}"
+
     def health(self) -> dict[str, Any]:
         path = "/health"
-        url = f"{self.base_url}{path}"
+        url = self._url(path)
         started_at = time.perf_counter()
         try:
-            response = httpx.get(url, headers=outbound_context_headers(), timeout=self.timeout)
+            response = httpx.get(url, headers=outbound_context_headers(), timeout=self.timeout, follow_redirects=False)
             log.info("superset_http_call", extra=_trace_extra(base_url=self.base_url, method="get", path=path, status_code=response.status_code, duration_seconds=time.perf_counter() - started_at))
             response.raise_for_status()
             try:
@@ -64,7 +72,7 @@ class SupersetClient:
 
     def login(self, credentials: SupersetCredentials) -> str:
         path = "/api/v1/security/login"
-        url = f"{self.base_url}{path}"
+        url = self._url(path)
         payload = {
             "username": credentials.username,
             "password": credentials.password,
@@ -73,7 +81,7 @@ class SupersetClient:
         }
         started_at = time.perf_counter()
         try:
-            response = httpx.post(url, headers=outbound_context_headers(), json=payload, timeout=self.timeout)
+            response = httpx.post(url, headers=outbound_context_headers(), json=payload, timeout=self.timeout, follow_redirects=False)
             log.info("superset_http_call", extra=_trace_extra(base_url=self.base_url, method="post", path=path, status_code=response.status_code, duration_seconds=time.perf_counter() - started_at))
             response.raise_for_status()
             token = response.json().get("access_token")
@@ -86,11 +94,11 @@ class SupersetClient:
 
     def csrf_token(self, access_token: str) -> str:
         path = "/api/v1/security/csrf_token/"
-        url = f"{self.base_url}{path}"
+        url = self._url(path)
         headers = {"Authorization": f"Bearer {access_token}", **outbound_context_headers()}
         started_at = time.perf_counter()
         try:
-            response = httpx.get(url, headers=headers, timeout=self.timeout)
+            response = httpx.get(url, headers=headers, timeout=self.timeout, follow_redirects=False)
             log.info("superset_http_call", extra=_trace_extra(base_url=self.base_url, method="get", path=path, status_code=response.status_code, duration_seconds=time.perf_counter() - started_at))
             response.raise_for_status()
             self._cookies = response.cookies
@@ -270,11 +278,11 @@ class SupersetClient:
         return self.authenticated_put(access_token, csrf_token, f"/api/v1/security/users/{user_id}", payload)
 
     def authenticated_get(self, access_token: str, path: str) -> dict[str, Any]:
-        url = f"{self.base_url}{path}"
+        url = self._url(path)
         headers = {"Authorization": f"Bearer {access_token}", **outbound_context_headers()}
         started_at = time.perf_counter()
         try:
-            response = httpx.get(url, headers=headers, timeout=self.timeout)
+            response = httpx.get(url, headers=headers, timeout=self.timeout, follow_redirects=False)
             log.info("superset_http_call", extra=_trace_extra(base_url=self.base_url, method="get", path=path, status_code=response.status_code, duration_seconds=time.perf_counter() - started_at))
             response.raise_for_status()
             return response.json()
@@ -289,7 +297,7 @@ class SupersetClient:
         return self._authenticated_write("put", access_token, csrf_token, path, payload)
 
     def _authenticated_write(self, method: str, access_token: str, csrf_token: str, path: str, payload: dict[str, Any]) -> dict[str, Any]:
-        url = f"{self.base_url}{path}"
+        url = self._url(path)
         headers = {
             "Authorization": f"Bearer {access_token}",
             "X-CSRFToken": csrf_token,
@@ -299,7 +307,7 @@ class SupersetClient:
         started_at = time.perf_counter()
         try:
             request = httpx.post if method == "post" else httpx.put
-            response = request(url, headers=headers, json=payload, cookies=self._cookies, timeout=self.timeout)
+            response = request(url, headers=headers, json=payload, cookies=self._cookies, timeout=self.timeout, follow_redirects=False)
             log.info("superset_http_call", extra=_trace_extra(base_url=self.base_url, method=method, path=path, status_code=response.status_code, duration_seconds=time.perf_counter() - started_at))
             response.raise_for_status()
             return response.json()

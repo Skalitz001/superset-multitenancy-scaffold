@@ -285,9 +285,9 @@ exfiltration path.
 - [x] Disable CTAS/CVAS/DML by default unless a tenant policy allows them.
 - [x] Add tests for forbidden URI schemes and forbidden hosts.
 - [x] Add tests for cross-tenant asset access.
-- [ ] Validate every registered and probe-supplied Superset base URL before sending health requests or credentials.
-- [ ] Resolve hostnames and reject private, loopback, link-local, reserved, and metadata IPs after DNS resolution.
-- [ ] Restrict redirects, require TLS in production, and validate certificates and approved destination ports.
+- [x] Validate every registered and probe-supplied Superset base URL before sending health requests or credentials.
+- [x] Resolve hostnames and reject private, loopback, link-local, reserved, and metadata IPs after DNS resolution.
+- [x] Restrict redirects, require TLS in production, and validate certificates and approved destination ports.
 - [ ] Enforce the same policy with Docker-host or network-level egress controls so application validation is not the only boundary.
 
 Relevant current surfaces:

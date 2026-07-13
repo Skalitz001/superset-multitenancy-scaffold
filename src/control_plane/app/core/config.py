@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     tenant_redis_port: str = "6379"
     allowed_data_source_hosts: str = ""
     blocked_data_source_hosts: str = ""
+    allowed_superset_hosts: str = ""
+    allowed_private_superset_hosts: str = ""
+    allowed_superset_ports: str = "443"
     base_superset_auto_start: bool = True
     base_superset_compose_dir: str = "/home/desktop/superset"
     base_superset_compose_file: str = "docker-compose.yml"
@@ -42,6 +45,14 @@ class Settings(BaseSettings):
             failures.append("BASE_SUPERSET_AUTO_START must be disabled in production")
         if self.tenant_superset_image.endswith(":latest"):
             failures.append("TENANT_SUPERSET_IMAGE must be pinned to an immutable production tag")
+        if not self.allowed_superset_hosts.strip():
+            failures.append("ALLOWED_SUPERSET_HOSTS must define production Superset destinations")
+        try:
+            ports = {int(value.strip()) for value in self.allowed_superset_ports.split(",") if value.strip()}
+        except ValueError:
+            ports = set()
+        if not ports or any(port < 1 or port > 65535 for port in ports):
+            failures.append("ALLOWED_SUPERSET_PORTS must contain valid TCP ports")
         if failures:
             raise ValueError("Production configuration is unsafe: " + "; ".join(failures))
         return self
