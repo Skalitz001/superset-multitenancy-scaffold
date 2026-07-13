@@ -123,7 +123,7 @@ Value added: makes deploys repeatable and protects control-plane state.
 - [x] Add required indexes for tenant-scoped reads and lifecycle operations.
 - [ ] Add foreign-key delete behavior deliberately: restrict, cascade, or soft-delete.
 - [x] Add `updated_at` where lifecycle state can change.
-- [ ] Add optimistic locking or state-transition guards for provisioning/lifecycle rows.
+- [x] Add optimistic locking and explicit state-transition guards for Superset instance lifecycle rows.
 - [ ] Add migration upgrade/downgrade tests against PostgreSQL, not only SQLite.
 - [ ] Add backup and restore runbook for the control-plane database.
 - [ ] Verify the deployed database is at the expected Alembic head before accepting traffic.

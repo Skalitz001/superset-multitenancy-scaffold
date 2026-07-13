@@ -697,6 +697,44 @@ def test_instance_lifecycle_starts_and_stops_docker_stack(mock_docker_provisione
     assert suspend.json()["status"] == "suspended"
     mock_provisioner.stop.assert_called_once_with("tenant-a")
 
+    repeated = client.post(
+        f"/api/v1/instances/{instance.id}/lifecycle",
+        headers=auth_headers(actor_id),
+        json={"status": "suspended"},
+    )
+
+    assert repeated.status_code == 200
+    assert repeated.json()["row_version"] == suspend.json()["row_version"]
+    mock_provisioner.stop.assert_called_once_with("tenant-a")
+
+
+def test_instance_lifecycle_rejects_invalid_transition_without_side_effects():
+    client, db, actor_id, tenant_id = build_client()
+    instance = SupersetInstance(
+        tenant_id=tenant_id,
+        url="http://localhost:8089",
+        deployment_type="docker",
+        status=Status.active,
+    )
+    db.add(instance)
+    db.commit()
+
+    response = client.post(
+        f"/api/v1/instances/{instance.id}/lifecycle",
+        headers=auth_headers(actor_id),
+        json={"status": "provisioning"},
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == {
+        "message": "Invalid instance lifecycle transition",
+        "current_status": "active",
+        "requested_status": "provisioning",
+        "allowed": ["deleted", "disabled", "suspended"],
+    }
+    db.refresh(instance)
+    assert instance.status == Status.active
+
 
 @mock.patch("src.control_plane.app.api.routes.DockerProvisioner")
 def test_instance_lifecycle_deleted_deprovisions_and_removes_secrets(mock_docker_provisioner_class):
@@ -1351,4 +1389,3 @@ def test_local_role_permission_sync_requires_active_instance_context(mock_copy_p
     assert response.status_code == 409
     assert "not active" in response.json()["detail"]
     mock_copy_permissions.assert_not_called()
-

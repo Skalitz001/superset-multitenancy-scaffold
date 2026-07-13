@@ -111,16 +111,17 @@ def test_superset_admin_secret_rejects_invalid_credentials(mock_superset_client_
         app.dependency_overrides.clear()
 
 
-def test_instance_lifecycle_accepts_requested_and_rejects_unknown_status():
+def test_instance_lifecycle_rejects_backward_and_unknown_statuses():
     client, db, actor_id, instance_id = build_client()
     try:
-        response = client.post(
+        backward = client.post(
             f"/api/v1/instances/{instance_id}/lifecycle",
             headers=auth_headers(actor_id),
             json={"status": "requested"},
         )
-        assert response.status_code == 200
-        assert response.json()["status"] == "requested"
+        assert backward.status_code == 409
+        assert backward.json()["detail"]["current_status"] == "provisioning"
+        assert backward.json()["detail"]["requested_status"] == "requested"
 
         bad = client.post(
             f"/api/v1/instances/{instance_id}/lifecycle",
@@ -266,4 +267,3 @@ def test_sync_existing_superset_user_matches_by_email_when_username_changes(mock
     finally:
         db.close()
         app.dependency_overrides.clear()
-

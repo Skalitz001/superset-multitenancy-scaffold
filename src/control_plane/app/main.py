@@ -2,9 +2,10 @@ import logging
 import time
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, text
+from sqlalchemy.orm.exc import StaleDataError
 
 
 from src.control_plane.app.api.routes import router
@@ -34,6 +35,14 @@ app.include_router(router, prefix="/api/v1")
 
 static_dir = Path(__file__).resolve().parent / "static"
 app.mount("/static", StaticFiles(directory=static_dir), name="static")
+
+
+@app.exception_handler(StaleDataError)
+async def stale_data_error_handler(_request: Request, _exc: StaleDataError):
+    return JSONResponse(
+        status_code=409,
+        content={"detail": "Resource changed during this request; reload it and retry"},
+    )
 
 
 def _route_path(request: Request) -> str:

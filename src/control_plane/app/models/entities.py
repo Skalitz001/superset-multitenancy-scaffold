@@ -85,6 +85,8 @@ class SupersetInstance(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     row_version: Mapped[int] = mapped_column(Integer, default=1)
 
+    __mapper_args__ = {"version_id_col": row_version}
+
 
 class Secret(Base):
     __tablename__ = "secrets"

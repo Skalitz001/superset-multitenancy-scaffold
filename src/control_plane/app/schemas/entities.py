@@ -42,6 +42,7 @@ class InstanceRead(InstanceCreate):
     model_config = ConfigDict(from_attributes=True)
     id: int
     status: str
+    row_version: int
     created_at: datetime
 
 

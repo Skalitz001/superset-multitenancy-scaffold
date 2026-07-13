@@ -55,6 +55,7 @@ from src.control_plane.app.schemas.entities import (
 from src.control_plane.app.security.auth import Actor, get_current_actor, require_service_api_key
 from src.control_plane.app.security.hierarchy import ADMIN_RANK, can_assign_role, can_manage_tenant, get_descendant_tenant_ids, has_global_super_admin
 from src.control_plane.app.services.audit import record_audit_event
+from src.control_plane.app.services.instance_lifecycle import allowed_instance_transitions
 from src.control_plane.app.services.secrets import load_superset_admin_secret, store_superset_admin_secret, store_superset_user_secret
 from src.control_plane.app.services.superset_permission_sync import copy_superset_role_permissions_local
 from src.control_plane.app.services.superset_sync import BASE_ROLE_BY_PLATFORM_ROLE, sync_control_plane_user_to_superset, tenant_role_name, username_from_email
@@ -525,7 +526,21 @@ def update_instance_lifecycle(
     except ValueError as exc:
         allowed = [status.value for status in Status]
         raise HTTPException(status_code=422, detail={"message": "Invalid lifecycle status", "allowed": allowed}) from exc
-    previous_status = instance.status.value if isinstance(instance.status, Status) else str(instance.status)
+    current_status = instance.status if isinstance(instance.status, Status) else Status(instance.status)
+    if next_status == current_status:
+        return instance
+    allowed_transitions = allowed_instance_transitions(current_status)
+    if next_status not in allowed_transitions:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "Invalid instance lifecycle transition",
+                "current_status": current_status.value,
+                "requested_status": next_status.value,
+                "allowed": sorted(status.value for status in allowed_transitions),
+            },
+        )
+    previous_status = current_status.value
     docker_action = None
     resource_slug = None
     removed_secrets = 0
@@ -1849,4 +1864,3 @@ def get_instance_containers(
         raise HTTPException(status_code=500, detail=status_info.get("error"))
 
     return status_info
-
