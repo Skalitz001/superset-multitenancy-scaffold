@@ -305,7 +305,7 @@ Value added: lets operators detect failures and prove who changed what.
 - [~] Add metrics for API latency, errors, provisioning duration, lifecycle state counts, tenant count, and Superset health.
 - [~] Add traces for control-plane to Superset calls.
 - [~] Add alerting for failed provisioning, unhealthy instances, repeated auth failures, and secret access anomalies.
-- [ ] Make audit events append-only from the application perspective.
+- [x] Make audit events append-only from the application perspective.
 - [x] Include actor, tenant, target, correlation ID, source IP, and user agent in audit events.
 - [ ] Add retention policy for operational logs and audit events.
 - [ ] Export metrics through a supported multi-process collector and verify scrape behavior after restarts.
