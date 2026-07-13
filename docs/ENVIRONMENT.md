@@ -10,6 +10,7 @@ variables, image layers, and generated tenant directories are not secret stores.
 | Variable | Secret | Purpose | Production requirement |
 | --- | --- | --- | --- |
 | `APP_ENV` | No | Runtime mode. | Use `production` or `prod` for production. |
+| `MAX_REQUEST_BODY_BYTES` | No | Maximum declared or streamed HTTP request body size. | Defaults to `1048576` (1 MiB); set the reverse proxy to the same or a lower limit. |
 | `DATABASE_URL` | Yes | SQLAlchemy URL for the control-plane database. | Use `postgresql+psycopg` with managed or hardened PostgreSQL. Do not use local peer auth or default credentials. |
 | `DATABASE_POOL_SIZE` | No | Persistent control-plane database connections per process. | Size against the database connection budget; defaults to `10`. |
 | `DATABASE_MAX_OVERFLOW` | No | Temporary connections above the persistent pool per process. | Keep bounded; defaults to `10`. |

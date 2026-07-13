@@ -17,6 +17,7 @@ from src.control_plane.app.db.readiness import database_schema_revision_state
 from src.control_plane.app.db.session import SessionLocal, engine
 from src.control_plane.app.models.entities import InstanceHealthCheck, SupersetInstance, Tenant
 from src.control_plane.app.provisioning.docker_provisioner import DockerProvisioner
+from src.control_plane.app.security.request_limits import RequestBodyLimitMiddleware
 
 configure_logging()
 settings = get_settings()
@@ -32,6 +33,7 @@ app = FastAPI(
         {"name": "service-only", "description": "Service-to-service APIs authenticated with service credentials."},
     ],
 )
+app.add_middleware(RequestBodyLimitMiddleware, max_body_bytes=settings.max_request_body_bytes)
 app.include_router(router, prefix="/api/v1")
 
 static_dir = Path(__file__).resolve().parent / "static"

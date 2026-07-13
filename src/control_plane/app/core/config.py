@@ -7,6 +7,7 @@ from sqlalchemy.engine import make_url
 class Settings(BaseSettings):
     app_name: str = "Superset Multitenancy Control Plane"
     app_env: str = "development"
+    max_request_body_bytes: int = Field(default=1048576, ge=1024, le=104857600)
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/superset_control_plane"
     database_pool_size: int = Field(default=10, ge=1, le=100)
     database_max_overflow: int = Field(default=10, ge=0, le=100)
