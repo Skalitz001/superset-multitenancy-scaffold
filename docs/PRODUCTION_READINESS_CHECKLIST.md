@@ -220,7 +220,7 @@ Value added: creates a deployable artifact instead of a local Python process.
 - [x] Add environment-specific config validation that fails startup on dev defaults.
 - [ ] Add dependency lock generation and vulnerability scanning.
 - [x] Split runtime dependencies from test/dev dependencies.
-- [ ] Add CI build, lint, type check, unit tests, and integration tests.
+- [~] Add CI gates for bytecode compilation, unit tests, dependency audit, and Docker image build; lint, type check, and production integration tests remain pending.
 - [ ] Add SBOM generation and image signing if required by the deployment environment.
 - [ ] Build and run the image in CI as the non-root user, including a writable-directory and migration smoke test.
 - [ ] Define graceful shutdown, request timeout, worker count, and maximum concurrency settings.
