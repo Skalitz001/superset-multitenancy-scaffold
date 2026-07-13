@@ -223,7 +223,7 @@ Value added: creates a deployable artifact instead of a local Python process.
 - [~] Add CI gates for bytecode compilation, unit tests, dependency audit, and Docker image build; lint, type check, and production integration tests remain pending.
 - [ ] Add SBOM generation and image signing if required by the deployment environment.
 - [x] Build and run the image in CI as the non-root user, including a read-only-rootfs, writable-`/tmp`, and migration smoke test.
-- [ ] Define graceful shutdown, request timeout, worker count, and maximum concurrency settings.
+- [~] Define 5-second keep-alive and 30-second graceful-shutdown settings in the image and production Compose bundle; worker count, request timeout, and maximum concurrency remain deployment-tuned.
 - [~] Trust forwarded client addresses only from configured production reverse-proxy CIDRs; forwarded scheme/header policy and edge enforcement still require staging verification.
 
 Relevant current surfaces:

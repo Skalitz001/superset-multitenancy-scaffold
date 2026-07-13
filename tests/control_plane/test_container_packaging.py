@@ -17,6 +17,8 @@ def test_control_plane_image_uses_pinned_base_and_runtime_lock():
     assert "FROM python:3.12-slim@sha256:" in dockerfile
     assert "COPY requirements-runtime.lock ./" in dockerfile
     assert "-r requirements-runtime.lock" in dockerfile
+    assert '"--timeout-keep-alive", "5"' in dockerfile
+    assert '"--timeout-graceful-shutdown", "30"' in dockerfile
 
 
 def test_ci_runs_non_root_read_only_migration_smoke_test():

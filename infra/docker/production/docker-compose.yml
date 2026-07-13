@@ -18,13 +18,14 @@ services:
     pids_limit: 256
     mem_limit: 512m
     cpus: 1.0
+    stop_grace_period: 30s
     restart: "no"
 
   control-plane:
     image: "${CONTROL_PLANE_IMAGE:?set an immutable control-plane image reference}"
     env_file:
       - "${CONTROL_PLANE_ENV_FILE:?set an external protected control-plane env file}"
-    command: ["uvicorn", "src.control_plane.app.main:app", "--host", "0.0.0.0", "--port", "8080"]
+    command: ["uvicorn", "src.control_plane.app.main:app", "--host", "0.0.0.0", "--port", "8080", "--timeout-keep-alive", "5", "--timeout-graceful-shutdown", "30"]
     depends_on:
       control-plane-migrate:
         condition: service_completed_successfully

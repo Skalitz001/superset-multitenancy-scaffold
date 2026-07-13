@@ -26,6 +26,10 @@ def test_production_bundle_is_separate_and_does_not_expose_control_plane():
     assert "no-new-privileges:true" in app["security_opt"]
     assert app["depends_on"]["control-plane-migrate"]["condition"] == "service_completed_successfully"
     assert migrate["command"] == ["python", "scripts/migrate_db.py"]
+    assert migrate["stop_grace_period"] == "30s"
+    assert app["stop_grace_period"] == "30s"
+    assert proxy["stop_grace_period"] == "15s"
+    assert app["command"][-4:] == ["--timeout-keep-alive", "5", "--timeout-graceful-shutdown", "30"]
     assert proxy["ports"] == ["80:80", "443:443"]
     assert proxy["depends_on"]["control-plane"]["condition"] == "service_healthy"
 

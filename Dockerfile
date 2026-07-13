@@ -17,4 +17,4 @@ COPY src ./src
 USER controlplane
 EXPOSE 8080
 
-CMD ["uvicorn", "src.control_plane.app.main:app", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["uvicorn", "src.control_plane.app.main:app", "--host", "0.0.0.0", "--port", "8080", "--timeout-keep-alive", "5", "--timeout-graceful-shutdown", "30"]
