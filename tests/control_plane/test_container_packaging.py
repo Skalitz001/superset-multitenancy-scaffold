@@ -11,6 +11,14 @@ def test_control_plane_image_declares_non_root_runtime_user():
     assert "USER controlplane" in dockerfile
 
 
+def test_control_plane_image_uses_pinned_base_and_runtime_lock():
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+
+    assert "FROM python:3.12-slim@sha256:" in dockerfile
+    assert "COPY requirements-runtime.lock ./" in dockerfile
+    assert "-r requirements-runtime.lock" in dockerfile
+
+
 def test_ci_runs_non_root_read_only_migration_smoke_test():
     workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
 
@@ -19,3 +27,4 @@ def test_ci_runs_non_root_read_only_migration_smoke_test():
     assert "test ! -w /app" in workflow
     assert "test -w /tmp" in workflow
     assert "python scripts/migrate_db.py" in workflow
+    assert "python -m pip_audit --requirement requirements-runtime.lock" in workflow

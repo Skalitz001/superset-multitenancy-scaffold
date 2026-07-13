@@ -218,7 +218,7 @@ Value added: creates a deployable artifact instead of a local Python process.
 - [x] Use a non-reload ASGI server command, for example `uvicorn` workers behind a process manager or `gunicorn` with Uvicorn workers.
 - [~] Add `/healthz` and `/readyz` endpoints with database and dependency checks.
 - [x] Add environment-specific config validation that fails startup on dev defaults.
-- [ ] Add dependency lock generation and vulnerability scanning.
+- [~] Pin the resolved runtime dependency set and run `pip-audit` against it in CI; hash-verified lock generation and broader image scanning remain pending.
 - [x] Split runtime dependencies from test/dev dependencies.
 - [~] Add CI gates for bytecode compilation, unit tests, dependency audit, and Docker image build; lint, type check, and production integration tests remain pending.
 - [ ] Add SBOM generation and image signing if required by the deployment environment.
