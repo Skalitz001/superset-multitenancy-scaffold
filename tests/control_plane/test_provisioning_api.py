@@ -1,6 +1,8 @@
 import json
+from types import SimpleNamespace
 from unittest import mock
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -8,9 +10,10 @@ from sqlalchemy.pool import StaticPool
 
 from src.control_plane.app.core.config import Settings
 from src.control_plane.app.core.request_context import get_request_id
+from src.control_plane.app.api import routes
 from src.control_plane.app.db.session import Base, get_db
 from src.control_plane.app.main import app
-from src.control_plane.app.models.entities import AuditEvent, PlatformRole, Secret, SupersetInstance, Tenant, User, UserTenantRole, Status
+from src.control_plane.app.models.entities import AuditEvent, PlatformRole, ProvisioningIdempotencyKey, Secret, SupersetInstance, Tenant, User, UserTenantRole, Status
 from src.control_plane.app.security.auth import Actor
 from src.control_plane.app.services.secrets import decrypt_secret_value, store_superset_admin_secret
 
@@ -41,6 +44,15 @@ def build_client():
 
 def auth_headers(actor_id: int):
     return {"X-Control-Plane-API-Key": API_KEY, "X-Actor-User-Id": str(actor_id)}
+
+
+def test_provisioning_requires_idempotency_key_in_production(monkeypatch):
+    monkeypatch.setattr(routes, "get_settings", lambda: SimpleNamespace(app_env="production"))
+
+    with pytest.raises(HTTPException) as exc_info:
+        routes._validate_idempotency_key(None)
+
+    assert exc_info.value.status_code == 400
 
 
 @mock.patch("src.control_plane.app.api.routes.DockerProvisioner")
@@ -115,6 +127,80 @@ def test_provision_instance_success(mock_store_secret, mock_docker_provisioner_c
 
         metrics_text = metrics_registry.render()
         assert "control_plane_provisioning_duration_seconds_count{status=\"active\"}" in metrics_text
+
+
+@mock.patch("src.control_plane.app.api.routes.store_superset_admin_secret")
+@mock.patch("src.control_plane.app.api.routes.DockerProvisioner")
+def test_provision_instance_is_idempotent_for_the_same_actor_and_key(mock_docker_provisioner_class, mock_store_secret):
+    mock_provisioner = mock.Mock()
+    mock_docker_provisioner_class.return_value = mock_provisioner
+    mock_provisioner.provision.return_value = {
+        "compose_file": "mock_compose",
+        "config_file": "mock_config",
+        "metadata_db": "superset_tenant_a",
+        "superset_secret_key": "secret",
+        "admin_password": "provided-admin-pw",
+        "url": "http://localhost:8089",
+    }
+    mock_provisioner.get_containers_status.return_value = {"status": "active", "containers": {}}
+
+    client, db, actor_id, tenant_id = build_client()
+    payload = {
+        "tenant_id": tenant_id,
+        "deployment_type": "docker",
+        "port": 8089,
+        "redis_db": 1,
+        "superset_admin_password": "provided-admin-pw",
+    }
+    headers = {**auth_headers(actor_id), "Idempotency-Key": "provision-request-001"}
+
+    with mock.patch("src.control_plane.app.api.routes.SessionLocal", return_value=db), \
+         mock.patch("src.control_plane.app.api.routes.wait_for_superset_admin_login"), \
+         mock.patch("time.sleep", return_value=None):
+        first = client.post("/api/v1/instances/provision", headers=headers, json=payload)
+        second = client.post("/api/v1/instances/provision", headers=headers, json=payload)
+
+    assert first.status_code == 201
+    assert second.status_code == 201
+    assert second.json()["id"] == first.json()["id"]
+    assert db.query(SupersetInstance).count() == 1
+    assert db.query(ProvisioningIdempotencyKey).count() == 1
+    mock_provisioner.provision.assert_called_once()
+
+
+@mock.patch("src.control_plane.app.api.routes.store_superset_admin_secret")
+@mock.patch("src.control_plane.app.api.routes.DockerProvisioner")
+def test_provision_instance_rejects_reuse_of_key_with_different_payload(mock_docker_provisioner_class, mock_store_secret):
+    mock_provisioner = mock.Mock()
+    mock_docker_provisioner_class.return_value = mock_provisioner
+    mock_provisioner.provision.return_value = {
+        "compose_file": "mock_compose",
+        "config_file": "mock_config",
+        "metadata_db": "superset_tenant_a",
+        "superset_secret_key": "secret",
+        "admin_password": "provided-admin-pw",
+        "url": "http://localhost:8089",
+    }
+    mock_provisioner.get_containers_status.return_value = {"status": "active", "containers": {}}
+
+    client, db, actor_id, tenant_id = build_client()
+    headers = {**auth_headers(actor_id), "Idempotency-Key": "provision-request-002"}
+    payload = {"tenant_id": tenant_id, "port": 8089, "redis_db": 1, "superset_admin_password": "provided-admin-pw"}
+
+    with mock.patch("src.control_plane.app.api.routes.SessionLocal", return_value=db), \
+         mock.patch("src.control_plane.app.api.routes.wait_for_superset_admin_login"), \
+         mock.patch("time.sleep", return_value=None):
+        first = client.post("/api/v1/instances/provision", headers=headers, json=payload)
+        conflict = client.post(
+            "/api/v1/instances/provision",
+            headers=headers,
+            json={**payload, "port": 8090},
+        )
+
+    assert first.status_code == 201
+    assert conflict.status_code == 409
+    assert "different request" in conflict.json()["detail"]
+    assert db.query(SupersetInstance).count() == 1
 
 
 @mock.patch("src.control_plane.app.api.routes.DockerProvisioner")

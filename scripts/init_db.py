@@ -17,6 +17,7 @@ REQUIRED_TABLES = {
     "platform_roles",
     "user_tenant_roles",
     "superset_instances",
+    "provisioning_idempotency_keys",
     "secrets",
     "instance_health_checks",
     "audit_events",

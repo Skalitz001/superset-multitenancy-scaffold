@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 import logging
@@ -5,9 +6,9 @@ import secrets as secret_gen
 import time
 from ipaddress import ip_address
 from urllib.parse import urlsplit
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
 from sqlalchemy import and_, or_
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from src.control_plane.app.db.session import get_db, SessionLocal
@@ -16,7 +17,7 @@ from src.control_plane.app.core.config import get_settings
 from src.control_plane.app.core.metrics import metrics_registry
 from src.control_plane.app.core.request_context import get_request_id, reset_request_id, set_request_id
 from src.control_plane.app.integrations.superset_client import SupersetClient, SupersetClientError, SupersetCredentials
-from src.control_plane.app.models.entities import InstanceHealthCheck, PlatformRole, Secret, Status, SupersetInstance, Tenant, User, UserTenantRole
+from src.control_plane.app.models.entities import InstanceHealthCheck, PlatformRole, ProvisioningIdempotencyKey, Secret, Status, SupersetInstance, Tenant, User, UserTenantRole
 from src.control_plane.app.provisioning.docker_provisioner import DockerProvisioner
 from src.control_plane.app.provisioning.local_files import write_tenant_superset_config
 from src.control_plane.app.provisioning.superset import SupersetProvisioner
@@ -96,6 +97,25 @@ BLOCKED_DATA_SOURCE_IPS = {
     "169.254.169.254",
     "100.100.100.200",
 }
+
+
+def _provisioning_request_hash(payload: InstanceProvisionRequest) -> str:
+    canonical_payload = json.dumps(
+        payload.model_dump(mode="json"),
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(canonical_payload).hexdigest()
+
+
+def _validate_idempotency_key(key: str | None) -> str | None:
+    if key is None:
+        if get_settings().app_env.lower() in {"prod", "production"}:
+            raise HTTPException(status_code=400, detail="Idempotency-Key header is required for provisioning")
+        return None
+    if not key.strip() or len(key) > 255 or any(character.isspace() for character in key):
+        raise HTTPException(status_code=422, detail="Idempotency-Key must be a non-empty token of at most 255 characters")
+    return key
 
 
 def _metadata_db_ref_for_slug(resource_slug: str) -> str:
@@ -1840,7 +1860,8 @@ def provision_instance(
     payload: InstanceProvisionRequest,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(get_current_actor)
+    actor: Actor = Depends(get_current_actor),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
     tenant = db.query(Tenant).filter(Tenant.id == payload.tenant_id).first()
     if not tenant:
@@ -1852,6 +1873,21 @@ def provision_instance(
         raise HTTPException(status_code=422, detail="/instances/provision creates Docker-backed instances. Register non-Docker instances instead.")
     if payload.superset_admin_username != "admin" or payload.superset_admin_provider != "db":
         raise HTTPException(status_code=422, detail="Docker provisioning currently supports the db admin user named admin")
+
+    idempotency_key = _validate_idempotency_key(idempotency_key)
+    request_hash = _provisioning_request_hash(payload) if idempotency_key else None
+    if idempotency_key:
+        prior_request = db.query(ProvisioningIdempotencyKey).filter(
+            ProvisioningIdempotencyKey.actor_user_id == actor.user_id,
+            ProvisioningIdempotencyKey.idempotency_key == idempotency_key,
+        ).first()
+        if prior_request:
+            if prior_request.request_hash != request_hash:
+                raise HTTPException(status_code=409, detail="Idempotency-Key was already used with a different request")
+            prior_instance = db.get(SupersetInstance, prior_request.instance_id)
+            if not prior_instance:
+                raise HTTPException(status_code=409, detail="Idempotency-Key refers to an unavailable provisioning request")
+            return prior_instance
 
     existing_for_tenant = db.query(SupersetInstance).filter(
         SupersetInstance.tenant_id == tenant.id,
@@ -1898,11 +1934,32 @@ def provision_instance(
         version="3.1.0"
     )
     db.add(instance)
-    db.commit()
-    db.refresh(instance)
+    db.flush()
     resource_slug = _new_instance_resource_slug(db, tenant, instance.id, had_existing)
     instance.metadata_db_ref = _metadata_db_ref_for_slug(resource_slug)
-    db.commit()
+    if idempotency_key:
+        db.add(
+            ProvisioningIdempotencyKey(
+                actor_user_id=actor.user_id,
+                idempotency_key=idempotency_key,
+                request_hash=request_hash,
+                instance_id=instance.id,
+            )
+        )
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        if idempotency_key:
+            prior_request = db.query(ProvisioningIdempotencyKey).filter(
+                ProvisioningIdempotencyKey.actor_user_id == actor.user_id,
+                ProvisioningIdempotencyKey.idempotency_key == idempotency_key,
+            ).first()
+            if prior_request and prior_request.request_hash == request_hash:
+                prior_instance = db.get(SupersetInstance, prior_request.instance_id)
+                if prior_instance:
+                    return prior_instance
+        raise HTTPException(status_code=409, detail="Provisioning request conflicts with an existing allocation") from exc
     db.refresh(instance)
     request_id = get_request_id()
 

@@ -191,7 +191,7 @@ half-created tenants, and invisible background failures.
 
 - [ ] Move long-running provisioning out of FastAPI request/background tasks.
 - [ ] Use a durable job queue such as Celery, RQ, Dramatiq, or an external workflow engine.
-- [ ] Add idempotency keys for tenant/instance provisioning requests.
+- [~] Add actor-scoped, payload-fingerprinted idempotency keys for tenant/instance provisioning requests; durable queue delivery and reconciliation remain pending.
 - [ ] Add distributed locks around port/resource allocation and instance creation.
 - [ ] Persist provisioning steps and step-level errors.
 - [ ] Add retry policies with backoff and terminal failure states.

@@ -104,6 +104,23 @@ class SupersetInstance(Base):
     __mapper_args__ = {"version_id_col": row_version}
 
 
+class ProvisioningIdempotencyKey(Base):
+    __tablename__ = "provisioning_idempotency_keys"
+    __table_args__ = (
+        UniqueConstraint("actor_user_id", "idempotency_key", name="uq_provisioning_idempotency_actor_key"),
+        Index("ix_provisioning_idempotency_instance", "instance_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    actor_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    idempotency_key: Mapped[str] = mapped_column(String(255))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    instance_id: Mapped[int] = mapped_column(ForeignKey("superset_instances.id", ondelete="RESTRICT"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, server_default=func.now()
+    )
+
+
 class Secret(Base):
     __tablename__ = "secrets"
     __table_args__ = (
