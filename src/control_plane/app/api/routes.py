@@ -6,7 +6,7 @@ import time
 from ipaddress import ip_address
 from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -127,9 +127,50 @@ def _deprovision_instance_resources(instance: SupersetInstance, tenant: Tenant) 
 
 def _delete_instance_secrets(db: Session, instance: SupersetInstance) -> int:
     return db.query(Secret).filter(
-        Secret.target_type == "superset_instance",
-        Secret.target_id == str(instance.id),
+        or_(
+            and_(
+                Secret.target_type == "superset_instance",
+                Secret.target_id == str(instance.id),
+            ),
+            and_(
+                Secret.target_type == "superset_instance_user",
+                Secret.target_id.startswith(f"{instance.id}:"),
+            ),
+        ),
     ).delete(synchronize_session=False)
+
+
+def _require_instance_context(
+    db: Session,
+    instance: SupersetInstance,
+    *,
+    allowed_statuses: set[Status],
+) -> Tenant:
+    if instance.status not in allowed_statuses:
+        raise HTTPException(status_code=409, detail="Superset instance is not active")
+    tenant = db.get(Tenant, instance.tenant_id)
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+    if tenant.status != Status.active:
+        raise HTTPException(status_code=409, detail="Tenant is not active")
+    return tenant
+
+
+def _require_active_instance_context(db: Session, instance: SupersetInstance) -> Tenant:
+    return _require_instance_context(db, instance, allowed_statuses={Status.active})
+
+
+def _require_secret_bootstrap_context(db: Session, instance: SupersetInstance) -> Tenant:
+    return _require_instance_context(
+        db,
+        instance,
+        allowed_statuses={Status.provisioning, Status.active},
+    )
+
+
+def _require_active_user(user: User) -> None:
+    if user.status != Status.active:
+        raise HTTPException(status_code=409, detail="User is not active")
 
 
 def _visible_tenant_ids(db: Session, actor: Actor) -> set[int] | None:
@@ -794,6 +835,7 @@ def create_superset_admin_secret(
     if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot store secrets for this instance")
 
+    _require_secret_bootstrap_context(db, instance)
     client = SupersetClient(instance.url)
     credentials = SupersetCredentials(
         base_url=instance.url,
@@ -952,10 +994,12 @@ def sync_user_to_superset(payload: SupersetUserSyncRequest, db: Session = Depend
         raise HTTPException(status_code=404, detail="Instance not found")
     if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot sync users for this instance")
+    _require_active_instance_context(db, instance)
     user = db.get(User, payload.user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     _require_user_visible_for_binding(db, actor, user, "sync")
+    _require_active_user(user)
     platform_role = db.get(PlatformRole, payload.platform_role_id)
     if not platform_role:
         raise HTTPException(status_code=404, detail="Platform role not found")
@@ -1013,11 +1057,13 @@ def issue_superset_credentials(
         raise HTTPException(status_code=404, detail="Instance not found")
     if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot issue credentials for this instance")
+    _require_active_instance_context(db, instance)
 
     user = db.get(User, payload.user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     _require_user_visible_for_binding(db, actor, user, "issue credentials for")
+    _require_active_user(user)
     platform_role = db.get(PlatformRole, payload.platform_role_id)
     if not platform_role:
         raise HTTPException(status_code=404, detail="Platform role not found")
@@ -1124,6 +1170,13 @@ def launch_superset_access(
         raise HTTPException(status_code=404, detail="Tenant not found")
     if not can_manage_tenant(db, actor.user_id, tenant.id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot launch access for this tenant")
+    if tenant.status != Status.active:
+        raise HTTPException(status_code=409, detail="Tenant is not active")
+    user = db.get(User, payload.user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    _require_user_visible_for_binding(db, actor, user, "launch access for")
+    _require_active_user(user)
 
     instance = None
     if not payload.force_new_instance:
@@ -1145,6 +1198,11 @@ def launch_superset_access(
             raise HTTPException(
                 status_code=409,
                 detail="This organization's Superset instance is still provisioning. Check the dashboard before issuing credentials.",
+            )
+        if existing and not payload.force_new_instance:
+            raise HTTPException(
+                status_code=409,
+                detail="This organization does not have an active Superset instance. Reactivate it before launching access.",
             )
         had_existing = existing is not None
         if payload.deployment_type != "docker":
@@ -1230,6 +1288,7 @@ def launch_superset_access(
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"Failed to start Superset instance: {exc}") from exc
 
+    _require_active_instance_context(db, instance)
     ensure_saved_docker_admin_secret(db, instance, actor.user_id)
 
     issue_payload = SupersetCredentialIssueRequest(
@@ -1255,6 +1314,7 @@ def list_superset_assets(payload: SupersetAdminAuthRequest, db: Session = Depend
         raise HTTPException(status_code=404, detail="Instance not found")
     if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot list assets for this instance")
+    _require_active_instance_context(db, instance)
     try:
         client, access_token, _ = login_to_superset_admin(db, instance, payload)
         return {
@@ -1276,6 +1336,7 @@ def create_superset_database(payload: SupersetDatabaseCreate, db: Session = Depe
         raise HTTPException(status_code=404, detail="Instance not found")
     if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot create databases for this instance")
+    _require_active_instance_context(db, instance)
     _validate_data_source_uri(payload.sqlalchemy_uri)
     try:
         client, access_token, csrf_token = login_to_superset_admin(db, instance, payload)
@@ -1315,6 +1376,7 @@ def create_superset_dataset(payload: SupersetDatasetCreate, db: Session = Depend
         raise HTTPException(status_code=404, detail="Instance not found")
     if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot create datasets for this instance")
+    _require_active_instance_context(db, instance)
     try:
         client, access_token, csrf_token = login_to_superset_admin(db, instance, payload)
         result = client.create_dataset(
@@ -1354,6 +1416,7 @@ def create_superset_chart(payload: SupersetChartCreate, db: Session = Depends(ge
         raise HTTPException(status_code=404, detail="Instance not found")
     if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot create charts for this instance")
+    _require_active_instance_context(db, instance)
     try:
         client, access_token, csrf_token = login_to_superset_admin(db, instance, payload)
         result = client.create_chart(
@@ -1396,6 +1459,7 @@ def sync_superset_role_permissions_local(payload: SupersetRolePermissionSyncRequ
         raise HTTPException(status_code=404, detail="Instance not found")
     if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot sync role permissions for this instance")
+    _require_active_instance_context(db, instance)
     try:
         sync_result = copy_superset_role_permissions_local(
             instance,
@@ -1731,6 +1795,7 @@ def deprovision_instance(
         raise HTTPException(status_code=500, detail=f"Failed to deprovision containers: {exc}")
 
     # Update the instance status to Status.deleted (representing deleted).
+    removed_secrets = _delete_instance_secrets(db, instance)
     instance.status = Status.deleted
     db.commit()
     db.refresh(instance)
@@ -1742,7 +1807,7 @@ def deprovision_instance(
         target_id=instance.id,
         actor_user_id=actor.user_id,
         tenant_id=tenant.id,
-        payload={"url": instance.url, "instance_slug": resource_slug}
+        payload={"url": instance.url, "instance_slug": resource_slug, "removed_secrets": removed_secrets}
     )
 
     return instance

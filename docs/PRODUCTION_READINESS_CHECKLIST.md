@@ -52,7 +52,7 @@ safe enough to expose beyond a local machine.
 - [ ] Add authorization tests for super admin, tenant admin, manager, user, and unauthorized actors.
 - [ ] Bind Superset login to an allowed tenant claim and reject tenant/instance mismatches.
 - [ ] Define fail-closed behavior when the identity provider or control-plane security context is unavailable or stale.
-- [ ] Enforce active user, tenant, and instance state on credential, launch, sync, and asset routes.
+- [x] Enforce active user, tenant, and instance state on credential, launch, sync, and asset routes.
 - [ ] Revoke or downgrade Superset users and roles when control-plane access changes.
 - [ ] Add session revocation and reauthentication for destructive or secret-sensitive operations.
 - [ ] Add rate limits for authentication, credential issuance, probes, and provisioning.
@@ -76,7 +76,7 @@ Value added: removes credential disclosure risk and enables key rotation.
 - [ ] Add secret access audit events with actor, tenant, target, and purpose.
 - [ ] Redact credentials from API errors, logs, generated files, and audit payloads.
 - [x] Add tests proving secret values are never returned by list/read endpoints.
-- [ ] Revoke and remove both instance-admin and per-user credentials during instance deletion.
+- [x] Revoke and remove both instance-admin and per-user credentials during instance deletion.
 - [ ] Write generated files with restrictive ownership and permissions until long-lived secrets are removed from them.
 
 Relevant current surfaces:

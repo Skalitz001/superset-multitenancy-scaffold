@@ -525,7 +525,8 @@ def test_launch_access_can_force_new_instance_for_existing_tenant(mock_docker_pr
     assert provision_kwargs["admin_password"] == "NewAdmin123!"
 
 
-def test_launch_access_rejects_existing_inactive_instance():
+@mock.patch("src.control_plane.app.api.routes.DockerProvisioner")
+def test_launch_access_rejects_existing_inactive_instance(mock_docker_provisioner_class):
     client, db, actor_id, tenant_id = build_client()
     role = PlatformRole(name="User", description="", level_rank=10)
     junior = User(email="noinstance@example.local", display_name="No Instance")
@@ -541,12 +542,12 @@ def test_launch_access_rejects_existing_inactive_instance():
             "user_id": junior.id,
             "platform_role_id": role.id,
             "superset_admin_password": "adminpw",
-            "provision_if_missing": False,
         },
     )
 
     assert response.status_code == 409
     assert "does not have an active" in response.text
+    mock_docker_provisioner_class.assert_not_called()
 
 
 @mock.patch("src.control_plane.app.api.routes.sync_control_plane_user_to_superset")
@@ -1155,4 +1156,199 @@ def test_create_superset_database_passes_sqlalchemy_uri_to_superset(mock_login):
         sqlalchemy_uri=sqlalchemy_uri,
         expose_in_sqllab=True,
     )
+
+
+
+@mock.patch("src.control_plane.app.api.routes.DockerProvisioner")
+def test_delete_instance_removes_all_instance_scoped_secrets(mock_docker_provisioner_class):
+    mock_docker_provisioner_class.return_value = mock.Mock()
+    client, db, actor_id, tenant_id = build_client()
+    instance = SupersetInstance(
+        tenant_id=tenant_id,
+        url="http://localhost:8089",
+        deployment_type="docker",
+        status=Status.active,
+    )
+    other_instance = SupersetInstance(
+        tenant_id=tenant_id,
+        url="http://localhost:8090",
+        deployment_type="docker",
+        status=Status.active,
+    )
+    db.add_all([instance, other_instance])
+    db.commit()
+    secrets = [
+        Secret(tenant_id=tenant_id, target_type="superset_instance", target_id=str(instance.id), name="admin", ciphertext="admin"),
+        Secret(tenant_id=tenant_id, target_type="superset_instance_user", target_id=f"{instance.id}:10", name="user-10", ciphertext="user-10"),
+        Secret(tenant_id=tenant_id, target_type="superset_instance_user", target_id=f"{instance.id}:20", name="user-20", ciphertext="user-20"),
+        Secret(tenant_id=tenant_id, target_type="superset_instance_user", target_id=f"{other_instance.id}:10", name="other-user", ciphertext="other-user"),
+    ]
+    db.add_all(secrets)
+    db.commit()
+    removed_ids = [secret.id for secret in secrets[:3]]
+    retained_id = secrets[3].id
+
+    response = client.delete(f"/api/v1/instances/{instance.id}", headers=auth_headers(actor_id))
+
+    assert response.status_code == 200
+    assert all(db.get(Secret, secret_id) is None for secret_id in removed_ids)
+    assert db.get(Secret, retained_id) is not None
+
+
+@mock.patch("src.control_plane.app.api.routes.sync_control_plane_user_to_superset")
+@pytest.mark.parametrize("endpoint", ["sync-user", "issue-credentials"])
+@pytest.mark.parametrize("inactive_resource", ["instance", "tenant", "user"])
+def test_superset_user_operations_require_active_resources(mock_sync, endpoint, inactive_resource):
+    client, db, actor_id, tenant_id = build_client()
+    tenant = db.get(Tenant, tenant_id)
+    role = PlatformRole(name=f"User {endpoint} {inactive_resource}", description="", level_rank=10)
+    user = User(email=f"{endpoint}-{inactive_resource}@example.local", display_name="Target User")
+    instance = SupersetInstance(tenant_id=tenant_id, url="http://localhost:8089", status=Status.active)
+    db.add_all([role, user, instance])
+    db.commit()
+    if inactive_resource == "instance":
+        instance.status = Status.suspended
+    elif inactive_resource == "tenant":
+        tenant.status = Status.disabled
+    else:
+        user.status = Status.disabled
+    db.commit()
+    payload = {
+        "instance_id": instance.id,
+        "user_id": user.id,
+        "platform_role_id": role.id,
+        "superset_admin_password": "adminpw",
+    }
+    if endpoint == "sync-user":
+        payload["superset_password"] = "TargetPass123!"
+
+    response = client.post(
+        f"/api/v1/superset/{endpoint}",
+        headers=auth_headers(actor_id),
+        json=payload,
+    )
+
+    assert response.status_code == 409
+    assert "not active" in response.json()["detail"]
+    mock_sync.assert_not_called()
+
+
+@mock.patch("src.control_plane.app.api.routes.login_to_superset_admin")
+@pytest.mark.parametrize(
+    ("path", "payload"),
+    [
+        ("/api/v1/superset/assets", {}),
+        (
+            "/api/v1/superset/databases",
+            {"database_name": "Warehouse", "sqlalchemy_uri": "postgresql://user:pass@warehouse.example.com/app"},
+        ),
+        ("/api/v1/superset/datasets", {"database_id": 1, "table_name": "orders"}),
+        ("/api/v1/superset/charts", {"slice_name": "Orders", "datasource_id": 1}),
+    ],
+)
+@pytest.mark.parametrize("inactive_resource", ["instance", "tenant"])
+def test_superset_asset_operations_require_active_context(mock_login, path, payload, inactive_resource):
+    client, db, actor_id, tenant_id = build_client()
+    tenant = db.get(Tenant, tenant_id)
+    instance = SupersetInstance(tenant_id=tenant_id, url="http://localhost:8089", status=Status.active)
+    db.add(instance)
+    db.commit()
+    if inactive_resource == "instance":
+        instance.status = Status.suspended
+    else:
+        tenant.status = Status.disabled
+    db.commit()
+
+    response = client.post(
+        path,
+        headers=auth_headers(actor_id),
+        json={"instance_id": instance.id, "superset_admin_password": "adminpw", **payload},
+    )
+
+    assert response.status_code == 409
+    assert "not active" in response.json()["detail"]
+    mock_login.assert_not_called()
+
+
+@mock.patch("src.control_plane.app.api.routes.sync_control_plane_user_to_superset")
+@mock.patch("src.control_plane.app.api.routes.DockerProvisioner")
+@pytest.mark.parametrize("inactive_resource", ["tenant", "user"])
+def test_launch_access_requires_active_tenant_and_user(mock_docker_provisioner_class, mock_sync, inactive_resource):
+    client, db, actor_id, tenant_id = build_client()
+    tenant = db.get(Tenant, tenant_id)
+    role = PlatformRole(name=f"Launch {inactive_resource}", description="", level_rank=10)
+    user = User(email=f"launch-{inactive_resource}@example.local", display_name="Launch User")
+    db.add_all([role, user])
+    db.commit()
+    if inactive_resource == "tenant":
+        tenant.status = Status.disabled
+    else:
+        user.status = Status.disabled
+    db.commit()
+
+    response = client.post(
+        "/api/v1/superset/launch-access",
+        headers=auth_headers(actor_id),
+        json={
+            "tenant_id": tenant_id,
+            "user_id": user.id,
+            "platform_role_id": role.id,
+            "superset_admin_password": "adminpw",
+        },
+    )
+
+    assert response.status_code == 409
+    assert "not active" in response.json()["detail"]
+    mock_docker_provisioner_class.assert_not_called()
+    mock_sync.assert_not_called()
+@mock.patch("src.control_plane.app.api.routes.SupersetClient")
+def test_admin_secret_storage_requires_active_instance_context(mock_client_class):
+    client, db, actor_id, tenant_id = build_client()
+    instance = SupersetInstance(
+        tenant_id=tenant_id,
+        url="http://localhost:8089",
+        status=Status.suspended,
+    )
+    db.add(instance)
+    db.commit()
+
+    response = client.post(
+        "/api/v1/secrets/superset-admin",
+        headers=auth_headers(actor_id),
+        json={
+            "instance_id": instance.id,
+            "username": "admin",
+            "password": "AdminPass123!",
+        },
+    )
+
+    assert response.status_code == 409
+    assert "not active" in response.json()["detail"]
+    mock_client_class.assert_not_called()
+
+
+@mock.patch("src.control_plane.app.api.routes.copy_superset_role_permissions_local")
+def test_local_role_permission_sync_requires_active_instance_context(mock_copy_permissions):
+    client, db, actor_id, tenant_id = build_client()
+    instance = SupersetInstance(
+        tenant_id=tenant_id,
+        url="http://localhost:8089",
+        status=Status.disabled,
+    )
+    db.add(instance)
+    db.commit()
+
+    response = client.post(
+        "/api/v1/superset/sync-role-permissions-local",
+        headers=auth_headers(actor_id),
+        json={
+            "instance_id": instance.id,
+            "source_role_name": "Gamma",
+            "target_role_name": "TenantAUser",
+        },
+    )
+
+    assert response.status_code == 409
+    assert "not active" in response.json()["detail"]
+    mock_copy_permissions.assert_not_called()
 
