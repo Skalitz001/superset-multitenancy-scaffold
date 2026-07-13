@@ -102,6 +102,7 @@ RPO/RTO, and the trigger for adopting an orchestrator.
 - Apply migrations through a one-shot deployment job before starting new app replicas.
 - Keep new replicas out of service while `/readyz` reports that the database is behind the Alembic head packaged with the application.
 - Test upgrades from empty database and from the previous released version.
+- Control-plane foreign keys use `ON DELETE RESTRICT`. Tenant and instance lifecycle APIs use soft deletion; hard deletes require an explicit, reviewed retention migration that handles audit events, secrets, role assignments, and health history.
 - Rollback policy:
   - Prefer forward fixes for schema-compatible bugs.
   - For destructive migrations, take a verified backup first and document manual restore steps.

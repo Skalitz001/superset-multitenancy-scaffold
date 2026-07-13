@@ -8,6 +8,20 @@ from sqlalchemy import create_engine, inspect
 from scripts import init_db
 from src.control_plane.app.core.config import get_settings
 from src.control_plane.app.db.readiness import database_schema_revision_state
+from src.control_plane.app.db.session import Base
+from src.control_plane.app.models import entities  # noqa: F401
+
+
+def test_control_plane_model_foreign_keys_are_restrictive():
+    foreign_keys = [
+        (table.name, column.name, foreign_key.target_fullname, foreign_key.ondelete)
+        for table in Base.metadata.tables.values()
+        for column in table.columns
+        for foreign_key in column.foreign_keys
+    ]
+
+    assert foreign_keys
+    assert all(ondelete == "RESTRICT" for _, _, _, ondelete in foreign_keys)
 
 
 def test_alembic_baseline_creates_complete_control_plane_schema(tmp_path, monkeypatch):
@@ -39,6 +53,17 @@ def test_alembic_baseline_creates_complete_control_plane_schema(tmp_path, monkey
     assert "ix_superset_instances_tenant_status" in indexes_by_table["superset_instances"]
     assert "ix_secrets_tenant_target" in indexes_by_table["secrets"]
     assert "ix_audit_events_tenant_created" in indexes_by_table["audit_events"]
+
+    foreign_keys = [
+        foreign_key
+        for table in init_db.REQUIRED_TABLES
+        for foreign_key in inspector.get_foreign_keys(table)
+    ]
+    assert foreign_keys
+    assert all(
+        foreign_key.get("options", {}).get("ondelete") == "RESTRICT"
+        for foreign_key in foreign_keys
+    )
 
     unique_constraints = {
         constraint["name"]

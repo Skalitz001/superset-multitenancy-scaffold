@@ -121,7 +121,7 @@ Value added: makes deploys repeatable and protects control-plane state.
 - [x] Create full baseline migrations for users, tenants, platform roles, assignments, instances, secrets, health checks, and audit events.
 - [x] Add unique constraints for role assignments and secret target/name/version combinations.
 - [x] Add required indexes for tenant-scoped reads and lifecycle operations.
-- [ ] Add foreign-key delete behavior deliberately: restrict, cascade, or soft-delete.
+- [x] Use explicit `ON DELETE RESTRICT` for control-plane foreign keys and document soft deletion for tenants and instances.
 - [x] Add `updated_at` where lifecycle state can change.
 - [x] Add optimistic locking and explicit state-transition guards for Superset instance lifecycle rows.
 - [ ] Add migration upgrade/downgrade tests against PostgreSQL, not only SQLite.
