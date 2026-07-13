@@ -55,6 +55,16 @@ def test_provisioning_requires_idempotency_key_in_production(monkeypatch):
     assert exc_info.value.status_code == 400
 
 
+def test_postgresql_provisioning_allocator_uses_transaction_lock():
+    db = mock.Mock()
+    db.get_bind.return_value.dialect.name = "postgresql"
+
+    routes._lock_provisioning_allocator(db)
+
+    db.execute.assert_called_once()
+    assert "pg_advisory_xact_lock" in str(db.execute.call_args.args[0])
+
+
 @mock.patch("src.control_plane.app.api.routes.DockerProvisioner")
 @mock.patch("src.control_plane.app.api.routes.store_superset_admin_secret")
 def test_provision_instance_success(mock_store_secret, mock_docker_provisioner_class, tmp_path):

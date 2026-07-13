@@ -28,13 +28,13 @@ the team.
 Value added: prevents later controls from being built against an ambiguous
 tenant, identity, or deployment model.
 
-- [ ] Approve a threat model covering control-plane users, service identities, tenant Superset instances, metadata databases, Redis, data sources, generated files, and the Docker host.
-- [ ] Define the authoritative source for users, tenant membership, platform roles, Superset roles, and access revocation.
-- [ ] Define which operations are platform-only, tenant-admin, service-only, and local-development-only.
-- [ ] Select the production tenant isolation model and document which resources are shared versus dedicated.
-- [ ] Select hardened single-host Docker Compose as the initial production target, with explicit capacity, RTO, and maintenance-window limits.
-- [ ] Define objective triggers for moving to Kubernetes or another scheduler, such as multi-host placement, host-level HA, or zero-downtime rolling updates.
-- [ ] Document supported Superset and control-plane versions and their upgrade compatibility contract.
+- [~] Approve a threat model covering control-plane users, service identities, tenant Superset instances, metadata databases, Redis, data sources, generated files, and the Docker host; [`infra/docker/production/THREAT_MODEL.md`](../infra/docker/production/THREAT_MODEL.md) records the model, with owner approval and staging evidence pending.
+- [~] Define the authoritative source for users, tenant membership, platform roles, Superset roles, and access revocation; the threat model records the proposed ownership split, while synchronization and revocation behavior remain incomplete.
+- [~] Define which operations are platform-only, tenant-admin, service-only, and local-development-only; the operation classes are documented, but production human authentication is pending.
+- [~] Select the production tenant isolation model and document which resources are shared versus dedicated; dedicated metadata DBs are the target, while Redis and host-level isolation remain residual risks.
+- [~] Select hardened single-host Docker Compose as the initial production target, with explicit capacity, RTO, and maintenance-window limits; the proposed envelope is documented and awaits operator approval and staging measurement.
+- [~] Define objective triggers for moving to Kubernetes or another scheduler, such as multi-host placement, host-level HA, or zero-downtime rolling updates; triggers are documented and await approval.
+- [~] Document supported Superset and control-plane versions and their upgrade compatibility contract; the image/migration/version evidence contract is documented, while cross-version staging tests remain pending.
 
 ## 1. Replace Development Authentication and Authorization (P0)
 
@@ -145,7 +145,7 @@ Value added: prevents cross-tenant data exposure and limits blast radius.
 - [x] Restrict Superset probe endpoints to operator users or remove them from production.
 - [~] Validate that requested users, tenants, roles, and instances belong to the same allowed scope.
 - [x] Add pagination and search filters to list endpoints.
-- [ ] Add consistent error semantics that do not leak resource existence across tenant boundaries.
+- [~] Add consistent error semantics that do not leak resource existence across tenant boundaries; scoped instance read paths now normalize unknown and out-of-scope instances to `404`, while mutation-path normalization remains pending.
 - [x] Add route-level tests for cross-tenant read and write denial.
 - [x] Add OpenAPI tags/metadata marking public, tenant-admin, platform-admin, and service-only routes.
 - [x] Restrict user creation to global Super Admins and validate active tenant/instance owner references against actor scope.
@@ -192,7 +192,7 @@ half-created tenants, and invisible background failures.
 - [ ] Move long-running provisioning out of FastAPI request/background tasks.
 - [ ] Use a durable job queue such as Celery, RQ, Dramatiq, or an external workflow engine.
 - [~] Add actor-scoped, payload-fingerprinted idempotency keys for tenant/instance provisioning requests; durable queue delivery and reconciliation remain pending.
-- [ ] Add distributed locks around port/resource allocation and instance creation.
+- [~] Add distributed locks around port/resource allocation and instance creation; PostgreSQL provisioning paths now use a transaction-scoped advisory lock, while explicit resource reservations and non-PostgreSQL multi-process coordination remain pending.
 - [ ] Persist provisioning steps and step-level errors.
 - [ ] Add retry policies with backoff and terminal failure states.
 - [ ] Add compensating cleanup for failed DB creation, config rendering, Superset init, and user sync.
@@ -406,7 +406,7 @@ planned maintenance is acceptable, and the documented host-loss RTO is acceptabl
 - [x] Do not mount the raw Docker socket into the internet-facing control plane.
 - [ ] Run a restricted provisioning agent or narrowly configured Docker socket proxy on an internal network.
 - [ ] Create explicit control-plane, proxy, management, and tenant networks with default-deny host firewall rules.
-- [~] Add per-service memory and PID limits in the control-plane and tenant Compose artifacts; CPU, file-descriptor, and log-size limits still require deployment-specific tuning.
+- [~] Add per-service memory, PID, CPU, file-descriptor, and log-size limits in the control-plane and tenant Compose artifacts; host-density tuning and centralized log export remain pending.
 - [~] Drop Linux capabilities, enable `no-new-privileges`, and use read-only filesystems in the control-plane and production tenant artifacts; non-root Superset runtime verification remains pending.
 - [~] Add health checks, dependency conditions, restart policies, and 30-second graceful shutdown periods to the control-plane and generated production tenant stacks; staging lifecycle validation and host-level orchestration remain pending.
 - [x] Run control-plane migrations as an explicit one-shot job before application startup; tenant Superset initialization remains pending.

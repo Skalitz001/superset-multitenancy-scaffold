@@ -15,6 +15,11 @@ The bundle does not provide host-level failover or multi-host scheduling. Move
 to a scheduler when measured capacity, host-loss availability, or rollout
 requirements exceed the documented single-host boundary.
 
+The trust boundaries, data authority, residual risks, proposed initial capacity
+envelope, recovery targets, and scheduler triggers are recorded in
+[`THREAT_MODEL.md`](THREAT_MODEL.md). Platform and security owners must approve
+that record before production exposure.
+
 ## Prerequisites
 
 - A patched Docker Engine and Compose v2 on a hardened host.

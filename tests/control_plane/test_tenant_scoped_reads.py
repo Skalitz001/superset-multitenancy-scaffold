@@ -140,7 +140,9 @@ def test_instance_health_requires_visible_instance_scope():
             f"/api/v1/instances/{sibling_instance.id}/health",
             headers=auth_headers(ids["child_manager"]),
         )
-        assert response.status_code == 403
+        missing = client.get("/api/v1/instances/999999/health", headers=auth_headers(ids["child_manager"]))
+        assert response.status_code == 404
+        assert response.json() == missing.json() == {"detail": "Instance not found"}
     finally:
         teardown_client(db)
 
@@ -180,7 +182,7 @@ def test_secret_and_health_check_reads_are_scoped_to_visible_tenants():
             "/api/v1/instances/" + str(ids["sibling_instance"]) + "/health-checks",
             headers=headers,
         )
-        assert sibling_health_checks.status_code == 403
+        assert sibling_health_checks.status_code == 404
     finally:
         teardown_client(db)
 

@@ -267,6 +267,14 @@ def test_production_provisioning_keeps_secrets_in_external_env_file(mock_run, mo
         assert service["pids_limit"] == 512
         assert service["mem_limit"] == "2g"
         assert service["stop_grace_period"] == "30s"
+        assert service["ulimits"]["nofile"] == {"soft": 65536, "hard": 65536}
+        assert service["logging"] == {
+            "driver": "json-file",
+            "options": {"max-size": "10m", "max-file": "5"},
+        }
+    assert rendered_compose["services"]["superset-tenant-prod-init"]["cpus"] == 1.0
+    assert rendered_compose["services"]["superset-tenant-prod"]["cpus"] == 2.0
+    assert rendered_compose["services"]["superset-tenant-prod-worker"]["cpus"] == 2.0
     assert rendered_compose["services"]["superset-tenant-prod-init"]["restart"] == "no"
     assert rendered_compose["services"]["superset-tenant-prod"]["restart"] == "unless-stopped"
     assert rendered_compose["services"]["superset-tenant-prod-worker"]["restart"] == "unless-stopped"

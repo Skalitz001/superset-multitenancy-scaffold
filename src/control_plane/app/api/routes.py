@@ -7,7 +7,7 @@ import time
 from ipaddress import ip_address
 from urllib.parse import urlsplit
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, or_, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -82,6 +82,8 @@ ALLOWED_DATA_SOURCE_SCHEMES = {
     "presto",
 }
 
+PROVISIONING_ALLOCATOR_LOCK_KEY = 0x5355504552534554
+
 
 def require_non_production_route() -> None:
     if get_settings().app_env.lower() in {"prod", "production"}:
@@ -116,6 +118,15 @@ def _validate_idempotency_key(key: str | None) -> str | None:
     if not key.strip() or len(key) > 255 or any(character.isspace() for character in key):
         raise HTTPException(status_code=422, detail="Idempotency-Key must be a non-empty token of at most 255 characters")
     return key
+
+
+def _lock_provisioning_allocator(db: Session) -> None:
+    """Serialize port and Redis allocation across control-plane processes."""
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(
+            text("SELECT pg_advisory_xact_lock(:lock_key)"),
+            {"lock_key": PROVISIONING_ALLOCATOR_LOCK_KEY},
+        )
 
 
 def _metadata_db_ref_for_slug(resource_slug: str) -> str:
@@ -336,7 +347,7 @@ def _validate_tenant_owner(db: Session, actor: Actor, owner_user_id: int | None,
 def _require_instance_visible(db: Session, actor: Actor, instance: SupersetInstance, action: str) -> None:
     visible_tenant_ids = _visible_tenant_ids(db, actor)
     if visible_tenant_ids is not None and instance.tenant_id not in visible_tenant_ids:
-        raise HTTPException(status_code=403, detail=f"Actor cannot {action} this instance")
+        raise HTTPException(status_code=404, detail="Instance not found")
 
 
 @router.get("/health", tags=["public"])
@@ -1373,6 +1384,7 @@ def launch_superset_access(
                 detail="This organization does not have an active Superset instance yet.",
             )
 
+        _lock_provisioning_allocator(db)
         port = payload.port
         if port is None:
             existing_instances = db.query(SupersetInstance).filter(SupersetInstance.status != Status.deleted).all()
@@ -1895,6 +1907,7 @@ def provision_instance(
     ).first()
     had_existing = existing_for_tenant is not None
 
+    _lock_provisioning_allocator(db)
     # Port auto-allocation: if port is not provided, query existing active/provisioning/etc instances to find the next unused port starting from 8089.
     port = payload.port
     if port is None:

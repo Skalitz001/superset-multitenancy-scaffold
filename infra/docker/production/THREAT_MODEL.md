@@ -1,0 +1,115 @@
+# Production Threat Model and Architecture Decisions
+
+This record defines the initial production boundary for the hardened Docker
+deployment. It is a decision aid and acceptance contract, not evidence that a
+control has been exercised in staging. The platform owner must approve the
+open items before external production exposure.
+
+## Scope and Assumptions
+
+- The initial target is one hardened Docker host running the control-plane
+  image and a TLS reverse proxy. PostgreSQL, Redis, Vault, telemetry, and
+  backups are managed or separately hardened services.
+- Tenant Superset instances share the Docker host, but each tenant receives a
+  dedicated Superset metadata database and database credential. The current
+  Redis DB-index approach is a residual shared-host risk until dedicated Redis
+  routing is deployed.
+- The internet-facing control plane must never receive the raw Docker socket.
+  Provisioning requires a restricted internal agent or an equivalent narrowly
+  scoped socket proxy; the current repository does not yet provide that agent.
+- The browser admin portal is not production-authenticated yet. The API-key
+  and actor-header path is a development/transition mechanism and is not an
+  approved public identity boundary.
+
+## Trust Boundaries
+
+| Boundary | Assets crossing it | Required control |
+| --- | --- | --- |
+| Public client to Caddy | HTTP requests, credentials, cookies | TLS, hostname routing, request limits, security headers, authenticated session before production exposure |
+| Caddy to control plane | Authenticated API traffic and request metadata | Private network, health-gated routing, trusted proxy CIDRs, forwarded-header policy |
+| Control plane to PostgreSQL | Users, tenant membership, lifecycle state, audit records, idempotency records | Managed PostgreSQL, least-privilege role, migrations, encrypted transport, backups |
+| Control plane to Vault | Secret references and secret values at use time | Short-lived identity, least-privilege Vault policy, access audit, no values in logs or generated Compose files |
+| Superset service to control plane | Tenant security context and service calls | Audience-bound service credential or mTLS; current shared API key is transitional |
+| Tenant runtime to metadata/Redis/data sources | Tenant data and job traffic | Dedicated DB credentials, explicit network/egress policy, tenant allowlists, no metadata-service access |
+| Provisioning agent to Docker | Instance lifecycle commands and generated runtime files | Internal-only agent, allowlisted operations/resources, scoped credential, audit trail, no public socket |
+| Docker host to operators | Images, volumes, secrets, logs, backups | Hardened host, restricted SSH/Docker administration, encrypted storage, centralized audit and recovery |
+
+## Authority and Data Ownership
+
+- The control-plane PostgreSQL database is authoritative for users, tenant
+  membership, platform roles, instance lifecycle, service credentials, and
+  access revocation.
+- Superset roles and users are a tenant-local projection. Synchronization must
+  be retryable and must remove access when the control-plane assignment is
+  revoked; direct FAB-table writes remain a migration risk until replaced.
+- Superset metadata databases are authoritative for tenant-local dashboards,
+  datasets, charts, and Superset configuration state. The control plane stores
+  references and policy metadata, not tenant metadata contents.
+- Vault is authoritative for production secret material. The control plane may
+  retain only versioned references and audit metadata.
+
+## Operation Classes
+
+| Class | Examples | Required identity |
+| --- | --- | --- |
+| Platform-only | Create root tenants, assign platform roles, rotate keys, deprovision hosts | Authenticated platform operator with explicit policy |
+| Tenant-admin | Manage users and instances within an allowed tenant scope | Authenticated tenant administrator with tenant claim and scope check |
+| Service-only | Read tenant security context, report health, exchange service credentials | Audience-bound service identity; no browser actor headers |
+| Local-development-only | Render local files, inspect containers, run dry runs, use host-gateway shortcuts | Development environment guard; unavailable in production |
+
+## Threats, Controls, and Residual Risk
+
+| Threat | Current control/evidence | Residual action |
+| --- | --- | --- |
+| Browser impersonates an actor by changing a header | Active-state and scope checks; constant-time service-key comparison | Replace transition headers with OIDC/SAML sessions, CSRF protection, and service-auth separation |
+| Tenant reads another tenant's metadata or secrets | Tenant-scoped queries, dedicated production env files, secret deletion tests | Add concurrent cross-tenant integration tests and per-tenant network/database enforcement |
+| Internet request reaches Docker daemon | Production bundle has no Docker socket and isolates the control-plane network | Deploy and test the restricted provisioning agent/socket proxy |
+| SSRF reaches control-plane or cloud metadata services | Host allowlists, private/link-local/metadata rejection, DNS resolution checks | Enforce matching host/network egress policy on the Docker host |
+| Retry creates duplicate tenant instances | Actor-scoped idempotency records with payload fingerprints and unique database constraint | Move work to a durable queue and add distributed resource locks |
+| Secret appears in generated files or logs | Production external env files, redaction, private file permissions, audit payload filtering | Add runtime leak scanning and rotate credentials after incident drills |
+| Host loss destroys service state | Managed-state target and Caddy volume requirements documented | Execute backup/restore and timed host-rebuild drills |
+| Compromised tenant container attacks neighbors | Read-only rootfs, tmpfs, dropped capabilities, no-new-privileges, PID/memory limits | Verify non-root Superset images and add default-deny host/network policy |
+
+## Initial Docker Capacity and Recovery Envelope
+
+These are proposed gates for the first staging exercise, not claims about
+current capacity:
+
+- One host, one control-plane replica, and at most 10 active tenant web/worker
+  service groups until measured load tests establish a higher density.
+- Reserve 30 percent of host CPU, memory, and disk for Docker, PostgreSQL/Redis
+  client burst, migrations, and incident response. Stop placement before that
+  reserve is consumed.
+- Target RPO of 1 hour for managed databases and target RTO of 4 hours for a
+  replacement-host restore. Record measured values after the first drill.
+- Planned maintenance uses a 30-minute operator window with proxy drain,
+  migration/readiness verification, and rollback to the prior immutable image
+  digests.
+
+## Kubernetes or Scheduler Migration Triggers
+
+Re-evaluate the single-host target when any one of these is true:
+
+- A required availability target cannot be met without host-level failover.
+- Measured tenant density exceeds the reserved host capacity or requires
+  multi-host placement.
+- Maintenance requires zero-downtime rolling updates or automated rescheduling.
+- Recovery testing cannot meet the approved RTO on a replacement host.
+- Provisioning, network policy, or tenant placement requires cluster-level
+  isolation that the restricted Docker agent cannot provide.
+
+## Version Compatibility Contract
+
+Every promoted release records the control-plane image digest, Compose model,
+Alembic migration head, tenant Superset image digest, and
+`TENANT_SUPERSET_VERSION`. A tenant image is supported only when its config,
+security bridge, metadata migrations, and control-plane integration tests pass
+against the declared version. A version change requires a staging upgrade and
+rollback decision before promotion.
+
+## Approval Record
+
+The platform owner must approve the isolation model, capacity envelope, RPO/RTO,
+and scheduler triggers. The security owner must approve the identity boundary,
+provisioning-agent design, and residual shared-host risk. Until those approvals
+and staging evidence exist, checklist items in this record remain `[~]`.
