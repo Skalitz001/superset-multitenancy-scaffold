@@ -10,7 +10,13 @@ variables, image layers, and generated tenant directories are not secret stores.
 | Variable | Secret | Purpose | Production requirement |
 | --- | --- | --- | --- |
 | `APP_ENV` | No | Runtime mode. | Use `production` or `prod` for production. |
-| `DATABASE_URL` | Yes | SQLAlchemy URL for the control-plane database. | Use managed PostgreSQL or a hardened PostgreSQL cluster. Do not use local peer auth. |
+| `DATABASE_URL` | Yes | SQLAlchemy URL for the control-plane database. | Use `postgresql+psycopg` with managed or hardened PostgreSQL. Do not use local peer auth or default credentials. |
+| `DATABASE_POOL_SIZE` | No | Persistent control-plane database connections per process. | Size against the database connection budget; defaults to `10`. |
+| `DATABASE_MAX_OVERFLOW` | No | Temporary connections above the persistent pool per process. | Keep bounded; defaults to `10`. |
+| `DATABASE_POOL_TIMEOUT_SECONDS` | No | Maximum wait for a pooled connection. | Defaults to `30`; requests fail instead of waiting indefinitely. |
+| `DATABASE_POOL_RECYCLE_SECONDS` | No | Maximum pooled connection age before replacement. | Defaults to `1800`; set below infrastructure idle-connection limits. |
+| `DATABASE_CONNECT_TIMEOUT_SECONDS` | No | PostgreSQL connection establishment timeout. | Defaults to `10`. |
+| `DATABASE_STATEMENT_TIMEOUT_MS` | No | PostgreSQL server-side timeout applied to each connection. | Defaults to `30000`; tune from measured production queries. |
 | `CONTROL_PLANE_API_KEY` | Yes | Legacy local API-key shim. | Replace with real auth before production; never use `dev-control-plane-key`. |
 | `SECRET_ENCRYPTION_KEY` | Yes | Current local secret encryption input. | Replace with KMS/Vault/cloud secret manager. |
 | `LOG_LEVEL` | No | Application log level. | Prefer `INFO`; use structured stdout collection. |

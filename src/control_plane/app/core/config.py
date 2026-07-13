@@ -1,12 +1,19 @@
 from functools import lru_cache
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
 
 
 class Settings(BaseSettings):
     app_name: str = "Superset Multitenancy Control Plane"
     app_env: str = "development"
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/superset_control_plane"
+    database_pool_size: int = Field(default=10, ge=1, le=100)
+    database_max_overflow: int = Field(default=10, ge=0, le=100)
+    database_pool_timeout_seconds: int = Field(default=30, ge=1, le=300)
+    database_pool_recycle_seconds: int = Field(default=1800, ge=60, le=86400)
+    database_connect_timeout_seconds: int = Field(default=10, ge=1, le=60)
+    database_statement_timeout_ms: int = Field(default=30000, ge=100, le=300000)
     log_level: str = "INFO"
     log_dir: str = "./logs"
     control_plane_api_key: str = "dev-control-plane-key"
@@ -39,6 +46,16 @@ class Settings(BaseSettings):
             failures.append("CONTROL_PLANE_API_KEY must be set to a non-development value")
         if self.secret_encryption_key in {"", "dev-secret-encryption-key-change-me"}:
             failures.append("SECRET_ENCRYPTION_KEY must be set to a non-development value")
+        try:
+            database_url = make_url(self.database_url)
+        except Exception:
+            database_url = None
+        if database_url is None or database_url.drivername != "postgresql+psycopg":
+            failures.append("DATABASE_URL must use the postgresql+psycopg driver in production")
+        elif database_url.host in {None, "localhost", "127.0.0.1", "::1"}:
+            failures.append("DATABASE_URL must use a non-local production database host")
+        elif database_url.username in {"postgres", "superset"} or database_url.password in {"postgres", "superset", "password"}:
+            failures.append("DATABASE_URL must not use default database credentials")
         if self.tenant_database_password in {"", "superset", "postgres"}:
             failures.append("TENANT_DATABASE_PASSWORD must be set to a non-development value")
         if self.base_superset_auto_start:

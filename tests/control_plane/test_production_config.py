@@ -14,11 +14,13 @@ def test_production_settings_reject_development_defaults():
     assert "BASE_SUPERSET_AUTO_START" in message
     assert "TENANT_SUPERSET_IMAGE" in message
     assert "ALLOWED_SUPERSET_HOSTS" in message
+    assert "DATABASE_URL" in message
 
 
 def test_production_settings_accept_non_development_values():
     settings = Settings(
         app_env="production",
+        database_url="postgresql+psycopg://control:strong-password@control-plane-db:5432/control",
         control_plane_api_key="prod-control-plane-key",
         secret_encryption_key="prod-secret-encryption-key",
         tenant_database_password="tenant-db-password",
@@ -28,3 +30,27 @@ def test_production_settings_accept_non_development_values():
     )
 
     assert settings.app_env == "production"
+
+
+@pytest.mark.parametrize(
+    "database_url",
+    [
+        "sqlite:///control.db",
+        "postgresql+asyncpg://control:strong-password@control-plane-db:5432/control",
+        "postgresql+psycopg://control:strong-password@localhost:5432/control",
+        "postgresql+psycopg://postgres:strong-password@control-plane-db:5432/control",
+        "postgresql+psycopg://control:postgres@control-plane-db:5432/control",
+    ],
+)
+def test_production_settings_reject_unsafe_database_urls(database_url):
+    with pytest.raises(ValueError, match="DATABASE_URL"):
+        Settings(
+            app_env="production",
+            database_url=database_url,
+            control_plane_api_key="prod-control-plane-key",
+            secret_encryption_key="prod-secret-encryption-key",
+            tenant_database_password="tenant-db-password",
+            tenant_superset_image="registry.example/superset:2026.07.03",
+            base_superset_auto_start=False,
+            allowed_superset_hosts="*.superset.example.com",
+        )

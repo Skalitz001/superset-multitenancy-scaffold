@@ -128,7 +128,7 @@ Value added: makes deploys repeatable and protects control-plane state.
 - [ ] Add backup and restore runbook for the control-plane database.
 - [x] Verify the deployed database is at the expected Alembic head before `/readyz` accepts traffic.
 - [ ] Use timezone-aware UTC columns and database-side timestamp defaults.
-- [ ] Configure connection health checks, pool limits, acquisition timeouts, and statement timeouts.
+- [x] Configure connection health checks, bounded pools, acquisition/connect timeouts, recycling, and PostgreSQL statement timeouts.
 
 Relevant current surfaces:
 
