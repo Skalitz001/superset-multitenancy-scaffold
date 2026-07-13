@@ -1,0 +1,74 @@
+# Hardened Docker Production Bundle
+
+This directory is the initial single-host production deployment artifact for
+the control plane. It is separate from the development tenant Compose
+templates. Kubernetes is not required for this deployment mode.
+
+## Boundary
+
+The bundle runs only the control-plane image and TLS reverse proxy. PostgreSQL,
+Redis, Vault, log storage, metrics, backups, and tenant Superset metadata
+databases are external managed services. No service mounts the Docker socket,
+and the control-plane container is not attached to the public network.
+
+The bundle does not provide host-level failover or multi-host scheduling. Move
+to a scheduler when measured capacity, host-loss availability, or rollout
+requirements exceed the documented single-host boundary.
+
+## Prerequisites
+
+- A patched Docker Engine and Compose v2 on a hardened host.
+- An immutable control-plane image reference, preferably by digest.
+- An immutable Caddy image reference, preferably by digest.
+- A protected env file outside the repository containing the production
+  `Settings` contract from `docs/ENVIRONMENT.md`. The file must include
+  `APP_ENV=production`, a non-local PostgreSQL `DATABASE_URL`, `SECRET_BACKEND=vault`,
+  `VAULT_ADDR`, `VAULT_TOKEN`, non-default tenant settings, and the configured
+  Superset destination allowlist.
+- DNS for `CONTROL_PLANE_HOST` pointing to the reverse proxy and firewall rules
+  allowing only intended TLS/HTTP ingress and operator access.
+- Persistent encrypted storage for the Caddy certificate volumes and external
+  backup/restore verification for all managed state.
+
+The env file is injected by Compose and is never copied into the image or
+committed. Set `CONTROL_PLANE_ENV_FILE` to its protected host path and ensure
+the file is readable only by the deployment operator and Docker runtime policy.
+
+## Deploy
+
+Run from the repository root or pass the absolute Compose path:
+
+```bash
+export CONTROL_PLANE_IMAGE='registry.example/control-plane@sha256:...'
+export PROXY_IMAGE='caddy@sha256:...'
+export CONTROL_PLANE_ENV_FILE='/run/secrets/control-plane.env'
+export CONTROL_PLANE_HOST='control.example.com'
+
+docker compose \
+  --file infra/docker/production/docker-compose.yml \
+  config
+
+docker compose \
+  --file infra/docker/production/docker-compose.yml \
+  up --detach
+```
+
+`config` is a review gate. Confirm that the rendered model contains no
+plaintext secret values, no source mounts, no Docker socket mount, and the
+expected immutable image references before running `up`.
+
+The migration service must complete successfully before the application starts.
+The proxy waits for the application health check and is the only public
+service. `/readyz` remains the application-level migration-head gate.
+
+## Operate and Roll Back
+
+- Inspect `docker compose ps` and the proxy/app health checks after deployment.
+- Drain the proxy before planned maintenance; preserve the Caddy data volume.
+- Roll back by changing image references to the prior verified digests and
+  rerunning the migration/readiness procedure. Do not downgrade across an
+  incompatible schema without the database rollback plan.
+- A host rebuild must restore the external PostgreSQL, Redis, Vault, backup,
+  and telemetry connections before traffic is restored.
+- Record image digests, Compose version, migration revision, smoke-test output,
+  and operator approval as release evidence.

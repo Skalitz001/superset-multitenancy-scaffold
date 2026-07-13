@@ -1,0 +1,49 @@
+from pathlib import Path
+
+import yaml
+
+
+BUNDLE_DIR = Path("infra/docker/production")
+COMPOSE_PATH = BUNDLE_DIR / "docker-compose.yml"
+
+
+def _compose_config():
+    return yaml.safe_load(COMPOSE_PATH.read_text(encoding="utf-8"))
+
+
+def test_production_bundle_is_separate_and_does_not_expose_control_plane():
+    config = _compose_config()
+    services = config["services"]
+    app = services["control-plane"]
+    migrate = services["control-plane-migrate"]
+    proxy = services["proxy"]
+
+    assert set(services) == {"control-plane-migrate", "control-plane", "proxy"}
+    assert "ports" not in app
+    assert app["networks"] == ["control-plane"]
+    assert app["read_only"] is True
+    assert "ALL" in app["cap_drop"]
+    assert "no-new-privileges:true" in app["security_opt"]
+    assert app["depends_on"]["control-plane-migrate"]["condition"] == "service_completed_successfully"
+    assert migrate["command"] == ["python", "scripts/migrate_db.py"]
+    assert proxy["ports"] == ["80:80", "443:443"]
+    assert proxy["depends_on"]["control-plane"]["condition"] == "service_healthy"
+
+    rendered_text = COMPOSE_PATH.read_text(encoding="utf-8")
+    assert "docker.sock" not in rendered_text
+    assert "SUPERSET_SECRET_KEY:" not in rendered_text
+    assert "DATABASE_URL:" not in rendered_text
+    assert "VAULT_TOKEN:" not in rendered_text
+
+
+def test_production_bundle_network_and_proxy_configuration_are_restricted():
+    config = _compose_config()
+    networks = config["networks"]
+    proxy = config["services"]["proxy"]
+    caddyfile = (BUNDLE_DIR / "Caddyfile").read_text(encoding="utf-8")
+
+    assert networks["control-plane"]["internal"] is True
+    assert "public" in proxy["networks"]
+    assert "control-plane" in proxy["networks"]
+    assert "reverse_proxy control-plane:8080" in caddyfile
+    assert "host.docker.internal" not in caddyfile

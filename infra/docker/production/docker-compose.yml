@@ -1,0 +1,109 @@
+name: superset-control-plane-production
+
+services:
+  control-plane-migrate:
+    image: "${CONTROL_PLANE_IMAGE:?set an immutable control-plane image reference}"
+    env_file:
+      - "${CONTROL_PLANE_ENV_FILE:?set an external protected control-plane env file}"
+    command: ["python", "scripts/migrate_db.py"]
+    networks:
+      - control-plane
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 512m
+    cpus: 1.0
+    restart: "no"
+
+  control-plane:
+    image: "${CONTROL_PLANE_IMAGE:?set an immutable control-plane image reference}"
+    env_file:
+      - "${CONTROL_PLANE_ENV_FILE:?set an external protected control-plane env file}"
+    command: ["uvicorn", "src.control_plane.app.main:app", "--host", "0.0.0.0", "--port", "8080"]
+    depends_on:
+      control-plane-migrate:
+        condition: service_completed_successfully
+    networks:
+      - control-plane
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: 1g
+    cpus: 2.0
+    stop_grace_period: 30s
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+
+  proxy:
+    image: "${PROXY_IMAGE:?set an immutable Caddy image reference}"
+    environment:
+      CONTROL_PLANE_HOST: "${CONTROL_PLANE_HOST:?set the public control-plane hostname}"
+    depends_on:
+      control-plane:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    networks:
+      - public
+      - control-plane
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 256m
+    cpus: 1.0
+    stop_grace_period: 15s
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "--quiet", "http://127.0.0.1:2019/config/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+
+networks:
+  public:
+    driver: bridge
+  control-plane:
+    driver: bridge
+    internal: true
+
+volumes:
+  caddy_data:
+    name: "${CADDY_DATA_VOLUME:-superset-control-plane-caddy-data}"
+  caddy_config:
+    name: "${CADDY_CONFIG_VOLUME:-superset-control-plane-caddy-config}"

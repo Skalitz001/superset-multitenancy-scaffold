@@ -51,6 +51,8 @@ suspension, backup, full-host rebuild, restore, and deprovisioning. The deployme
 decision must record maximum tenant density, maintenance expectations, host-loss
 RPO/RTO, and the trigger for adopting an orchestrator.
 
+The repository's reference artifact is [the hardened Docker production bundle](../infra/docker/production/README.md). It runs the control plane and TLS proxy only; PostgreSQL, Redis, Vault, backups, and tenant metadata remain external managed state.
+
 ## Tenant Lifecycle Workflows
 
 ### Provision

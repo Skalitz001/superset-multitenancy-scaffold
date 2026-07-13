@@ -395,21 +395,21 @@ Value added: provides a practical controlled-production deployment without
 requiring Kubernetes. This target is appropriate when capacity fits on one host,
 planned maintenance is acceptable, and the documented host-loss RTO is acceptable.
 
-- [ ] Create a separate production Compose bundle; never promote the current development Compose files.
-- [ ] Use immutable, digest-pinned control-plane and Superset images built and scanned in CI.
+- [x] Create a separate production Compose bundle; never promote the current development Compose files.
+- [~] Use immutable, digest-pinned control-plane and proxy/Superset images built and scanned in CI; the bundle requires immutable references, while image signing/scanning evidence remains pending.
 - [ ] Remove source bind mounts, development flags, host-gateway shortcuts, and startup package installation.
-- [ ] Put TLS and hostname routing behind a hardened Nginx, Traefik, Caddy, or managed reverse proxy.
+- [x] Put TLS and hostname routing behind a hardened Caddy reverse proxy in the production bundle.
 - [ ] Use stable tenant hostnames rather than generated host ports as external identity.
 - [ ] Prefer managed PostgreSQL, Redis, and secret storage so Docker host loss does not destroy control-plane or tenant state.
 - [ ] Use separate metadata database credentials and dedicated Redis/Celery routing per tenant.
 - [ ] Deliver secrets as short-lived files or references; do not render them into Compose YAML or image layers.
-- [ ] Do not mount the raw Docker socket into the internet-facing control plane.
+- [x] Do not mount the raw Docker socket into the internet-facing control plane.
 - [ ] Run a restricted provisioning agent or narrowly configured Docker socket proxy on an internal network.
 - [ ] Create explicit control-plane, proxy, management, and tenant networks with default-deny host firewall rules.
 - [ ] Add per-service CPU, memory, PID, file-descriptor, and log-size limits.
 - [ ] Drop Linux capabilities, enable `no-new-privileges`, use read-only filesystems where possible, and run non-root.
 - [ ] Add production health checks, dependency conditions, restart policies, and graceful shutdown periods.
-- [ ] Run control-plane migrations and Superset initialization as explicit one-shot jobs before application startup.
+- [x] Run control-plane migrations as an explicit one-shot job before application startup; tenant Superset initialization remains pending.
 - [ ] Store persistent volumes outside the source tree on encrypted, monitored storage.
 - [ ] Centralize logs, metrics, traces, and alerts outside the Docker host.
 - [ ] Harden and patch the Linux host and Docker daemon; restrict SSH, firewall access, and administrator membership.
