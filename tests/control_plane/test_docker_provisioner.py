@@ -258,6 +258,13 @@ def test_production_provisioning_keeps_secrets_in_external_env_file(mock_run, mo
         "superset-tenant-prod",
         "superset-tenant-prod-worker",
     }
+    for service in rendered_compose["services"].values():
+        assert service["read_only"] is True
+        assert service["tmpfs"] == ["/tmp"]
+        assert service["cap_drop"] == ["ALL"]
+        assert service["security_opt"] == ["no-new-privileges:true"]
+        assert service["pids_limit"] == 512
+        assert service["mem_limit"] == "2g"
     assert f'- "{secret_dir / "tenant-prod.env"}"' in compose_content
     assert 'DEV_MODE: "false"' in compose_content
     assert 'DEV_MODE: "true"' not in compose_content

@@ -406,8 +406,8 @@ planned maintenance is acceptable, and the documented host-loss RTO is acceptabl
 - [x] Do not mount the raw Docker socket into the internet-facing control plane.
 - [ ] Run a restricted provisioning agent or narrowly configured Docker socket proxy on an internal network.
 - [ ] Create explicit control-plane, proxy, management, and tenant networks with default-deny host firewall rules.
-- [ ] Add per-service CPU, memory, PID, file-descriptor, and log-size limits.
-- [ ] Drop Linux capabilities, enable `no-new-privileges`, use read-only filesystems where possible, and run non-root.
+- [~] Add per-service memory and PID limits in the control-plane and tenant Compose artifacts; CPU, file-descriptor, and log-size limits still require deployment-specific tuning.
+- [~] Drop Linux capabilities, enable `no-new-privileges`, and use read-only filesystems in the control-plane and production tenant artifacts; non-root Superset runtime verification remains pending.
 - [ ] Add production health checks, dependency conditions, restart policies, and graceful shutdown periods.
 - [x] Run control-plane migrations as an explicit one-shot job before application startup; tenant Superset initialization remains pending.
 - [ ] Store persistent volumes outside the source tree on encrypted, monitored storage.

@@ -32,6 +32,17 @@ services:
   superset-{{ slug }}-init:
     image: "{{ superset_image }}"
     container_name: superset-{{ slug }}-init
+{% if production %}
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: 2g
+{% endif %}
     command: >
       /bin/sh -c "
       superset db upgrade &&
@@ -85,6 +96,17 @@ services:
   superset-{{ slug }}:
     image: "{{ superset_image }}"
     container_name: superset-{{ slug }}
+{% if production %}
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: 2g
+{% endif %}
     ports:
       - "{{ web_port }}:8088"
     command: ["/app/docker/docker-bootstrap.sh", "app"]
@@ -138,6 +160,17 @@ services:
   superset-{{ slug }}-worker:
     image: "{{ superset_image }}"
     container_name: superset-{{ slug }}-worker
+{% if production %}
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: 2g
+{% endif %}
     command: ["/app/docker/docker-bootstrap.sh", "worker"]
 {% if production %}
     env_file:
