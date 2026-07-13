@@ -53,7 +53,7 @@ from src.control_plane.app.schemas.entities import (
     UserRead,
 )
 from src.control_plane.app.security.auth import Actor, get_current_actor, require_service_api_key
-from src.control_plane.app.security.hierarchy import ADMIN_RANK, can_assign_role, can_manage_tenant, get_descendant_tenant_ids, has_global_super_admin
+from src.control_plane.app.security.hierarchy import ADMIN_RANK, can_assign_role, can_manage_tenant, get_descendant_tenant_ids, get_highest_scope_rank, has_global_super_admin
 from src.control_plane.app.services.audit import record_audit_event
 from src.control_plane.app.services.instance_lifecycle import allowed_instance_transitions
 from src.control_plane.app.services.secrets import load_superset_admin_secret, store_superset_admin_secret, store_superset_user_secret
@@ -283,6 +283,32 @@ def _require_user_visible_for_binding(db: Session, actor: Actor, user: User, act
     raise HTTPException(status_code=403, detail=f"Actor cannot {action} this user")
 
 
+def _resolve_instance_owner(db: Session, actor: Actor, tenant: Tenant, owner_user_id: int | None) -> int:
+    resolved_owner_id = owner_user_id or actor.user_id
+    owner = db.get(User, resolved_owner_id)
+    if not owner:
+        raise HTTPException(status_code=404, detail="Owner user not found")
+    if owner.status != Status.active:
+        raise HTTPException(status_code=409, detail="Owner user is not active")
+    if not has_global_super_admin(db, actor.user_id) and get_highest_scope_rank(db, owner.id, tenant.id) is None:
+        raise HTTPException(status_code=403, detail="Owner user is outside the target tenant scope")
+    return owner.id
+
+
+def _validate_tenant_owner(db: Session, actor: Actor, owner_user_id: int | None, scope_tenant_id: int | None) -> int | None:
+    if owner_user_id is None:
+        return None
+    owner = db.get(User, owner_user_id)
+    if not owner:
+        raise HTTPException(status_code=404, detail="Owner user not found")
+    if owner.status != Status.active:
+        raise HTTPException(status_code=409, detail="Owner user is not active")
+    if scope_tenant_id is not None and not has_global_super_admin(db, actor.user_id):
+        if get_highest_scope_rank(db, owner.id, scope_tenant_id) is None:
+            raise HTTPException(status_code=403, detail="Owner user is outside the target tenant scope")
+    return owner.id
+
+
 def _require_instance_visible(db: Session, actor: Actor, instance: SupersetInstance, action: str) -> None:
     visible_tenant_ids = _visible_tenant_ids(db, actor)
     if visible_tenant_ids is not None and instance.tenant_id not in visible_tenant_ids:
@@ -296,6 +322,8 @@ def health():
 
 @router.post("/users", response_model=UserRead, status_code=201, tags=["tenant-admin"])
 def create_user(payload: UserCreate, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
+    if not has_global_super_admin(db, actor.user_id):
+        raise HTTPException(status_code=403, detail="Only Super Admin can create users")
     if db.query(User).filter(User.email == payload.email).first():
         raise HTTPException(status_code=409, detail="User email already exists")
     user = User(**payload.model_dump(), created_by=actor.user_id)
@@ -337,8 +365,11 @@ def create_tenant(payload: TenantCreate, db: Session = Depends(get_db), actor: A
             raise HTTPException(status_code=403, detail="Only Super Admin can create root tenants")
     elif not db.get(Tenant, payload.parent_tenant_id):
         raise HTTPException(status_code=404, detail="Parent tenant not found")
+    elif db.get(Tenant, payload.parent_tenant_id).status != Status.active:
+        raise HTTPException(status_code=409, detail="Parent tenant is not active")
     elif not can_manage_tenant(db, actor.user_id, payload.parent_tenant_id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot manage the parent tenant")
+    _validate_tenant_owner(db, actor, payload.owner_user_id, payload.parent_tenant_id)
     tenant = Tenant(**payload.model_dump(), created_by=actor.user_id)
     db.add(tenant)
     db.commit()
@@ -412,7 +443,9 @@ def register_instance(payload: InstanceCreate, db: Session = Depends(get_db), ac
         raise HTTPException(status_code=404, detail="Tenant not found")
     if not can_manage_tenant(db, actor.user_id, tenant.id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot register instances for this tenant")
-    instance = SupersetInstance(**payload.model_dump())
+    instance_data = payload.model_dump()
+    instance_data["owner_user_id"] = _resolve_instance_owner(db, actor, tenant, payload.owner_user_id)
+    instance = SupersetInstance(**instance_data)
     db.add(instance)
     db.commit()
     db.refresh(instance)
@@ -1280,7 +1313,7 @@ def launch_superset_access(
 
         instance = SupersetInstance(
             tenant_id=tenant.id,
-            owner_user_id=tenant.owner_user_id or actor.user_id,
+            owner_user_id=_resolve_instance_owner(db, actor, tenant, tenant.owner_user_id),
             deployment_type="docker",
             url=f"http://localhost:{port}",
             metadata_db_ref=None,
@@ -1551,7 +1584,7 @@ def prepare_local_superset_instance(payload: LocalProvisionPrepareRequest, db: S
     metadata_db_ref = f"superset_{tenant.slug.replace('-', '_')}"
     instance = SupersetInstance(
         tenant_id=tenant.id,
-        owner_user_id=tenant.owner_user_id,
+        owner_user_id=_resolve_instance_owner(db, actor, tenant, tenant.owner_user_id),
         deployment_type=payload.deployment_type,
         url=f"http://localhost:{payload.port}",
         metadata_db_ref=metadata_db_ref,
@@ -1772,7 +1805,7 @@ def provision_instance(
     # Save a new SupersetInstance record with status Status.provisioning.
     instance = SupersetInstance(
         tenant_id=tenant.id,
-        owner_user_id=tenant.owner_user_id or actor.user_id,
+        owner_user_id=_resolve_instance_owner(db, actor, tenant, tenant.owner_user_id),
         deployment_type="docker",
         url=f"http://localhost:{port}",
         metadata_db_ref=None,

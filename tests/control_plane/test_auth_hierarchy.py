@@ -6,7 +6,7 @@ from sqlalchemy.pool import StaticPool
 
 from src.control_plane.app.db.session import Base, get_db
 from src.control_plane.app.main import app
-from src.control_plane.app.models.entities import PlatformRole, Tenant, User, UserTenantRole
+from src.control_plane.app.models.entities import PlatformRole, Status, Tenant, User, UserTenantRole
 
 API_HEADERS = {"X-Control-Plane-API-Key": "dev-control-plane-key"}
 
@@ -66,8 +66,10 @@ def headers(actor_id: int):
 def ids(db):
     return {
         "super": db.query(User).filter_by(email="super@example.local").one().id,
+        "admin": db.query(User).filter_by(email="admin@example.local").one().id,
         "manager": db.query(User).filter_by(email="manager@example.local").one().id,
         "target": db.query(User).filter_by(email="target@example.local").one().id,
+        "root": db.query(Tenant).filter_by(slug="root").one().id,
         "child": db.query(Tenant).filter_by(slug="child").one().id,
         "manager_role": db.query(PlatformRole).filter_by(name="Manager").one().id,
         "user_role": db.query(PlatformRole).filter_by(name="User").one().id,
@@ -113,3 +115,72 @@ def test_manager_cannot_assign_equal_role_but_can_assign_lower_role(client, db_s
     )
     assert lower_response.status_code == 201
     assert lower_response.json()["assigned_by"] == data["manager"]
+
+
+def test_only_global_super_admin_can_create_users(client, db_session):
+    data = ids(db_session)
+
+    denied = client.post(
+        "/api/v1/users",
+        headers=headers(data["manager"]),
+        json={"email": "created-by-manager@example.local", "display_name": "Denied"},
+    )
+    assert denied.status_code == 403
+
+    allowed = client.post(
+        "/api/v1/users",
+        headers=headers(data["super"]),
+        json={"email": "created-by-super@example.local", "display_name": "Allowed"},
+    )
+    assert allowed.status_code == 201
+
+
+def test_owner_must_be_active_and_exist(client, db_session):
+    data = ids(db_session)
+    inactive = db_session.query(User).filter_by(email="target@example.local").one()
+    inactive.status = Status.disabled
+    db_session.commit()
+
+    inactive_response = client.post(
+        "/api/v1/instances",
+        headers=headers(data["super"]),
+        json={"tenant_id": data["root"], "owner_user_id": inactive.id, "url": "https://superset.example.com"},
+    )
+    assert inactive_response.status_code == 409
+
+    missing_response = client.post(
+        "/api/v1/instances",
+        headers=headers(data["super"]),
+        json={"tenant_id": data["root"], "owner_user_id": 999999, "url": "https://superset.example.com"},
+    )
+    assert missing_response.status_code == 404
+
+
+def test_non_global_actor_cannot_bind_out_of_scope_owner(client, db_session):
+    data = ids(db_session)
+
+    response = client.post(
+        "/api/v1/tenants",
+        headers=headers(data["admin"]),
+        json={
+            "name": "Owned Child",
+            "slug": "owned-child",
+            "parent_tenant_id": data["root"],
+            "owner_user_id": data["target"],
+        },
+    )
+
+    assert response.status_code == 403
+
+
+def test_global_super_admin_can_bind_active_owner(client, db_session):
+    data = ids(db_session)
+
+    response = client.post(
+        "/api/v1/instances",
+        headers=headers(data["super"]),
+        json={"tenant_id": data["root"], "owner_user_id": data["target"], "url": "https://superset.example.com"},
+    )
+
+    assert response.status_code == 201
+    assert response.json()["owner_user_id"] == data["target"]
