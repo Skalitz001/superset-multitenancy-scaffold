@@ -1,3 +1,5 @@
+from secrets import compare_digest
+
 from fastapi import Depends, Header, HTTPException, status
 from sqlalchemy.orm import Session
 
@@ -19,7 +21,7 @@ def require_service_api_key(
     settings = get_settings()
     if not settings.control_plane_api_key:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Control-plane API key is not configured")
-    if api_key != settings.control_plane_api_key:
+    if api_key is None or not compare_digest(api_key, settings.control_plane_api_key):
         record_auth_failure("invalid_api_key")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid control-plane API key")
     return True
