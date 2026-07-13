@@ -70,7 +70,7 @@ Value added: removes credential disclosure risk and enables key rotation.
 - [x] Replace local HMAC/XOR-style secret storage with a Vault KV v2 adapter and fail-closed production validation; local storage remains development/legacy-only.
 - [x] Store only Vault secret references in the control-plane database when the managed production backend is enabled.
 - [ ] Add encryption-key versioning and rotation.
-- [ ] Add Superset `SECRET_KEY` rotation runbook using `PREVIOUS_SECRET_KEY` and `superset re-encrypt-secrets`.
+- [x] Add [Superset `SECRET_KEY` rotation runbook](SUPERSET_SECRET_KEY_ROTATION.md) using `PREVIOUS_SECRET_KEY` and `superset re-encrypt-secrets`.
 - [ ] Stop rendering long-lived secrets into generated compose/config files.
 - [ ] Stop saving generated admin/user passwords unless there is a defined credential retrieval and expiration policy.
 - [x] Add secret access audit events with actor, tenant, target, and purpose, without secret values.

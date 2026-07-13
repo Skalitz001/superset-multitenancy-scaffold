@@ -116,7 +116,7 @@ RPO/RTO, and the trigger for adopting an orchestrator.
 
 1. Revoke or rotate the exposed secret immediately.
 2. Identify affected tenants, Superset instances, and data sources.
-3. Rotate Superset `SECRET_KEY` using `PREVIOUS_SECRET_KEY` and `superset re-encrypt-secrets` when Superset metadata secrets are at risk.
+3. Follow the [Superset `SECRET_KEY` rotation runbook](SUPERSET_SECRET_KEY_ROTATION.md), including `PREVIOUS_SECRET_KEY` and `superset re-encrypt-secrets`, when Superset metadata secrets are at risk.
 4. Review audit logs and data-source access logs.
 5. Record impact, containment, and follow-up controls.
 
