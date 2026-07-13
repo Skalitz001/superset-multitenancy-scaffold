@@ -1,11 +1,20 @@
 from datetime import datetime
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
+PositiveId = Field(gt=0)
+OptionalPositiveId = Field(default=None, gt=0)
+HttpUrlField = Field(min_length=8, max_length=500, pattern=r"^https?://[^\s]+$")
+Provider = Literal["db", "ldap", "oauth", "remote_user"]
+DeploymentType = Literal["dedicated", "docker"]
+
+
 class UserCreate(BaseModel):
-    email: str
-    display_name: str
-    external_identity_id: str | None = None
+    email: str = Field(min_length=3, max_length=255, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    display_name: str = Field(min_length=1, max_length=255)
+    external_identity_id: str | None = Field(default=None, min_length=1, max_length=255)
 
 
 class UserRead(UserCreate):
@@ -16,10 +25,10 @@ class UserRead(UserCreate):
 
 
 class TenantCreate(BaseModel):
-    name: str
-    slug: str = Field(pattern=r"^[a-z0-9-]+$")
-    parent_tenant_id: int | None = None
-    owner_user_id: int | None = None
+    name: str = Field(min_length=1, max_length=255)
+    slug: str = Field(min_length=1, max_length=120, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    parent_tenant_id: int | None = OptionalPositiveId
+    owner_user_id: int | None = OptionalPositiveId
 
 
 class TenantRead(TenantCreate):
@@ -30,12 +39,12 @@ class TenantRead(TenantCreate):
 
 
 class InstanceCreate(BaseModel):
-    tenant_id: int
-    owner_user_id: int | None = None
-    deployment_type: str = "dedicated"
-    url: str
-    metadata_db_ref: str | None = None
-    version: str | None = None
+    tenant_id: int = PositiveId
+    owner_user_id: int | None = OptionalPositiveId
+    deployment_type: DeploymentType = "dedicated"
+    url: str = HttpUrlField
+    metadata_db_ref: str | None = Field(default=None, min_length=1, max_length=500)
+    version: str | None = Field(default=None, min_length=1, max_length=50)
 
 
 class InstanceRead(InstanceCreate):
@@ -47,10 +56,10 @@ class InstanceRead(InstanceCreate):
 
 
 class RoleAssignmentCreate(BaseModel):
-    user_id: int
-    tenant_id: int
-    role_id: int
-    assigned_by: int | None = None
+    user_id: int = PositiveId
+    tenant_id: int = PositiveId
+    role_id: int = PositiveId
+    assigned_by: int | None = OptionalPositiveId
 
 
 class RoleAssignmentRead(RoleAssignmentCreate):
@@ -60,30 +69,30 @@ class RoleAssignmentRead(RoleAssignmentCreate):
 
 
 class ProvisioningDryRunRequest(BaseModel):
-    tenant_slug: str
-    deployment_type: str = "dedicated"
+    tenant_slug: str = Field(min_length=1, max_length=120, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    deployment_type: DeploymentType = "dedicated"
 
 
 class InstanceProvisionRequest(BaseModel):
-    tenant_id: int
-    deployment_type: str = "docker"
-    port: int | None = None
-    redis_db: int | None = None
-    superset_admin_username: str = "admin"
-    superset_admin_password: str | None = None
-    superset_admin_provider: str = "db"
+    tenant_id: int = PositiveId
+    deployment_type: DeploymentType = "docker"
+    port: int | None = Field(default=None, ge=1, le=65535)
+    redis_db: int | None = Field(default=None, ge=0, le=15)
+    superset_admin_username: str = Field(default="admin", min_length=1, max_length=80)
+    superset_admin_password: str | None = Field(default=None, min_length=10, max_length=1024)
+    superset_admin_provider: Provider = "db"
 
 
 
 class SupersetHealthRequest(BaseModel):
-    base_url: str
+    base_url: str = HttpUrlField
 
 
 class SupersetLoginProbeRequest(BaseModel):
-    base_url: str
-    username: str
-    password: str
-    provider: str = "db"
+    base_url: str = HttpUrlField
+    username: str = Field(min_length=1, max_length=80)
+    password: str = Field(min_length=1, max_length=1024)
+    provider: Provider = "db"
 
 
 class SupersetAdminProbeRequest(SupersetLoginProbeRequest):
@@ -92,20 +101,20 @@ class SupersetAdminProbeRequest(SupersetLoginProbeRequest):
 
 
 class LocalProvisionPrepareRequest(BaseModel):
-    tenant_id: int
-    port: int = 8088
-    deployment_type: str = "dedicated"
+    tenant_id: int = PositiveId
+    port: int = Field(default=8088, ge=1, le=65535)
+    deployment_type: DeploymentType = "dedicated"
 
 
 class SupersetUserSyncRequest(BaseModel):
-    instance_id: int
-    user_id: int
-    platform_role_id: int
-    superset_admin_secret_id: int | None = None
-    superset_admin_username: str = "admin"
-    superset_admin_password: str | None = None
-    superset_admin_provider: str = "db"
-    superset_password: str
+    instance_id: int = PositiveId
+    user_id: int = PositiveId
+    platform_role_id: int = PositiveId
+    superset_admin_secret_id: int | None = OptionalPositiveId
+    superset_admin_username: str = Field(default="admin", min_length=1, max_length=80)
+    superset_admin_password: str | None = Field(default=None, min_length=1, max_length=1024)
+    superset_admin_provider: Provider = "db"
+    superset_password: str = Field(min_length=10, max_length=1024)
     create_tenant_role: bool = True
 
 
@@ -120,35 +129,35 @@ class SupersetUserSyncResponse(BaseModel):
 
 
 class SupersetCredentialIssueRequest(BaseModel):
-    instance_id: int
-    user_id: int
-    platform_role_id: int
+    instance_id: int = PositiveId
+    user_id: int = PositiveId
+    platform_role_id: int = PositiveId
     superset_username: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.@-]{3,80}$")
-    superset_password: str | None = None
+    superset_password: str | None = Field(default=None, min_length=10, max_length=1024)
     password_length: int = Field(default=14, ge=10, le=64)
-    superset_admin_secret_id: int | None = None
-    superset_admin_username: str = "admin"
-    superset_admin_password: str | None = None
-    superset_admin_provider: str = "db"
+    superset_admin_secret_id: int | None = OptionalPositiveId
+    superset_admin_username: str = Field(default="admin", min_length=1, max_length=80)
+    superset_admin_password: str | None = Field(default=None, min_length=1, max_length=1024)
+    superset_admin_provider: Provider = "db"
     create_tenant_role: bool = True
 
 
 class SupersetLaunchAccessRequest(BaseModel):
-    tenant_id: int
-    user_id: int
-    platform_role_id: int
+    tenant_id: int = PositiveId
+    user_id: int = PositiveId
+    platform_role_id: int = PositiveId
     superset_username: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.@-]{3,80}$")
-    superset_password: str | None = None
+    superset_password: str | None = Field(default=None, min_length=10, max_length=1024)
     password_length: int = Field(default=14, ge=10, le=64)
-    superset_admin_secret_id: int | None = None
-    superset_admin_username: str = "admin"
-    superset_admin_password: str | None = None
-    superset_admin_provider: str = "db"
+    superset_admin_secret_id: int | None = OptionalPositiveId
+    superset_admin_username: str = Field(default="admin", min_length=1, max_length=80)
+    superset_admin_password: str | None = Field(default=None, min_length=1, max_length=1024)
+    superset_admin_provider: Provider = "db"
     create_tenant_role: bool = True
     provision_if_missing: bool = True
-    deployment_type: str = "docker"
-    port: int | None = None
-    redis_db: int | None = None
+    deployment_type: DeploymentType = "docker"
+    port: int | None = Field(default=None, ge=1, le=65535)
+    redis_db: int | None = Field(default=None, ge=0, le=15)
     force_new_instance: bool = False
 
 
@@ -169,9 +178,9 @@ class SupersetCredentialIssueResponse(BaseModel):
 
 
 class SupersetRolePermissionSyncRequest(BaseModel):
-    instance_id: int
-    source_role_name: str
-    target_role_name: str
+    instance_id: int = PositiveId
+    source_role_name: str = Field(min_length=1, max_length=100)
+    target_role_name: str = Field(min_length=1, max_length=100)
 
 
 class SupersetRolePermissionSyncResponse(BaseModel):
@@ -185,33 +194,33 @@ class SupersetRolePermissionSyncResponse(BaseModel):
 
 
 class SupersetAdminAuthRequest(BaseModel):
-    instance_id: int
-    superset_admin_secret_id: int | None = None
-    superset_admin_username: str = "admin"
-    superset_admin_password: str | None = None
-    superset_admin_provider: str = "db"
+    instance_id: int = PositiveId
+    superset_admin_secret_id: int | None = OptionalPositiveId
+    superset_admin_username: str = Field(default="admin", min_length=1, max_length=80)
+    superset_admin_password: str | None = Field(default=None, min_length=1, max_length=1024)
+    superset_admin_provider: Provider = "db"
 
 
 class SupersetDatabaseCreate(SupersetAdminAuthRequest):
-    database_name: str
-    sqlalchemy_uri: str
+    database_name: str = Field(min_length=1, max_length=250)
+    sqlalchemy_uri: str = Field(min_length=1, max_length=4096)
     expose_in_sqllab: bool = True
 
 
 class SupersetDatasetCreate(SupersetAdminAuthRequest):
-    database_id: int
-    table_name: str
-    schema_name: str | None = None
-    sql: str | None = None
+    database_id: int = PositiveId
+    table_name: str = Field(min_length=1, max_length=250)
+    schema_name: str | None = Field(default=None, min_length=1, max_length=250)
+    sql: str | None = Field(default=None, min_length=1, max_length=1000000)
 
 
 class SupersetChartCreate(SupersetAdminAuthRequest):
-    slice_name: str
-    datasource_id: int
-    datasource_type: str = "table"
-    viz_type: str = "table"
-    params: dict | None = None
-    dashboards: list[int] | None = None
+    slice_name: str = Field(min_length=1, max_length=250)
+    datasource_id: int = PositiveId
+    datasource_type: Literal["table", "query"] = "table"
+    viz_type: str = Field(default="table", min_length=1, max_length=100)
+    params: dict | None = Field(default=None, max_length=200)
+    dashboards: list[int] | None = Field(default=None, max_length=100)
 
 
 class SupersetAssetResponse(BaseModel):
@@ -220,10 +229,10 @@ class SupersetAssetResponse(BaseModel):
 
 
 class SupersetAdminSecretCreate(BaseModel):
-    instance_id: int
-    username: str = "admin"
-    password: str
-    provider: str = "db"
+    instance_id: int = PositiveId
+    username: str = Field(default="admin", min_length=1, max_length=80)
+    password: str = Field(min_length=1, max_length=1024)
+    provider: Provider = "db"
 
 
 class SecretRead(BaseModel):
@@ -239,7 +248,7 @@ class SecretRead(BaseModel):
 
 
 class InstanceLifecycleUpdate(BaseModel):
-    status: str
+    status: Literal["requested", "provisioning", "active", "suspended", "disabled", "deleted"]
 
 
 class InstanceHealthCheckRead(BaseModel):

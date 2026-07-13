@@ -150,7 +150,7 @@ Value added: prevents cross-tenant data exposure and limits blast radius.
 - [x] Add OpenAPI tags/metadata marking public, tenant-admin, platform-admin, and service-only routes.
 - [ ] Add explicit policy checks to user creation and validate tenant/instance owner references against actor scope.
 - [ ] Disable local filesystem, Docker inspection, and development-probe routes in production.
-- [ ] Add request body, field length, port, Redis index, URL, and enum validation at the schema boundary.
+- [~] Add schema-boundary ID, field length, port, Redis index, URL, provider, deployment, and lifecycle enum validation; whole-request byte limits remain.
 
 Relevant current surfaces:
 
