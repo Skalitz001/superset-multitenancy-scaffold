@@ -71,10 +71,10 @@ Value added: removes credential disclosure risk and enables key rotation.
 - [x] Store only Vault secret references in the control-plane database when the managed production backend is enabled.
 - [ ] Add encryption-key versioning and rotation.
 - [x] Add [Superset `SECRET_KEY` rotation runbook](SUPERSET_SECRET_KEY_ROTATION.md) using `PREVIOUS_SECRET_KEY` and `superset re-encrypt-secrets`.
-- [ ] Stop rendering long-lived secrets into generated compose/config files.
-- [ ] Stop saving generated admin/user passwords unless there is a defined credential retrieval and expiration policy.
+- [x] Stop rendering long-lived secrets into production-generated Compose/config files; local development retains its explicitly non-production rendering path.
+- [~] Require explicit admin credentials and external secret files for production provisioning; local generated-password retrieval remains a development-only workflow.
 - [x] Add secret access audit events with actor, tenant, target, and purpose, without secret values.
-- [~] Redact credentials from API errors, structured logs, and audit payloads; generated-file secret removal remains pending.
+- [~] Redact credentials from API errors, structured logs, and audit payloads; production-generated file values are now removed, while broader runtime secret-leak testing remains pending.
 - [x] Add tests proving secret values are never returned by list/read endpoints.
 - [x] Revoke and remove both instance-admin and per-user credentials during instance deletion.
 - [x] Write generated files atomically with `0700` tenant directories and `0600` file permissions until long-lived secrets are removed from them.
@@ -96,14 +96,14 @@ application profile.
 - [~] Enable secure cookies: `SESSION_COOKIE_SECURE=True`, `SESSION_COOKIE_HTTPONLY=True`, and a deliberate `SESSION_COOKIE_SAMESITE` setting.
 - [~] Re-enable Talisman or replace it with equivalent strict security headers.
 - [~] Define explicit CSP, including strict `frame-ancestors` for embedded dashboards.
-- [ ] Disable development flags: `DEV_MODE`, `FLASK_DEBUG`, reload, debugger, and webpack dev server assumptions.
+- [~] Disable development flags: production-generated tenant Compose services set `DEV_MODE=false`, while full Superset image/config smoke coverage remains pending.
 - [~] Disable example data loading in production.
 - [ ] Replace local URLs such as `localhost` and `host.docker.internal` with configured external/internal service URLs.
 - [~] Configure `ENABLE_PROXY_FIX` only behind trusted reverse proxies/load balancers.
 - [ ] Configure production metadata DB, Redis, Celery, worker, and beat settings.
 - [ ] Decide which feature flags are allowed in production and document why.
 - [~] Add a config smoke test that starts Superset with production settings and fails on dev defaults.
-- [ ] Ensure generated production Compose services set production mode and contain no `DEV_MODE=true` values.
+- [x] Ensure generated production tenant Compose services set `DEV_MODE=false` and contain no `DEV_MODE=true` values.
 - [ ] Run the config smoke test against the built production Superset image behind the production reverse proxy.
 - [ ] Maintain one authoritative Superset configuration template to prevent drift between local and production renderers.
 

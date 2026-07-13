@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 from unittest import mock
 import pytest
+import yaml
 
 from src.control_plane.app.core.config import get_settings
 from src.control_plane.app.provisioning.docker_provisioner import DockerProvisioner
@@ -183,7 +184,6 @@ def test_provision_renders_runtime_defaults_for_local_docker_stack(mock_run, mon
 
     compose_content = Path(result["compose_file"]).read_text()
     config_content = Path(result["config_file"]).read_text()
-
     assert 'image: "superset-superset:latest"' in compose_content
     assert "8091:8088" in compose_content
     assert "superset-tenant-local-home:/app/superset_home" in compose_content
@@ -200,6 +200,77 @@ def test_provision_renders_runtime_defaults_for_local_docker_stack(mock_run, mon
     assert "superset fab reset-password --username admin --password mypassword" in compose_content
     assert "postgresql+psycopg2://superset:superset@superset-db-1:5432/superset_tenant_local" in config_content
     assert 'REDIS_HOST = os.environ.get("REDIS_HOST", "superset-redis-1")' in config_content
+
+
+@mock.patch("subprocess.run")
+def test_production_provisioning_keeps_secrets_in_external_env_file(mock_run, monkeypatch, tmp_path):
+    mock_run.return_value = mock.Mock(stdout="1\n", returncode=0)
+    secret_dir = tmp_path / "runtime-secrets"
+    secret_dir.mkdir()
+    secret_values = {
+        "SUPERSET_SECRET_KEY": "external-superset-secret-0001",
+        "SUPERSET_GUEST_TOKEN_JWT_SECRET": "external-guest-secret-0001",
+        "SUPERSET_METADATA_DATABASE_URI": "postgresql+psycopg2://tenant:external-db-password@db:5432/superset_tenant_prod",
+        "CONTROL_PLANE_API_KEY": "external-control-plane-key-0001",
+        "SUPERSET_ADMIN_PASSWORD": "provided-admin-password",
+    }
+    (secret_dir / "tenant-prod.env").write_text(
+        "\n".join(f"{name}={value}" for name, value in secret_values.items()) + "\n"
+    )
+    (secret_dir / "tenant-prod.env").chmod(0o600)
+
+    template_dir = tmp_path / "docker"
+    template_dir.mkdir()
+    shutil.copy(Path("infra/docker/docker-compose.tenant.yml.j2"), template_dir)
+    shutil.copy(Path("infra/docker/tenant_superset_config.py.j2"), template_dir)
+    digest = "registry.example/superset@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://control:strong-password@control-plane-db:5432/control")
+    monkeypatch.setenv("CONTROL_PLANE_API_KEY", "production-control-plane-key")
+    monkeypatch.setenv("SECRET_BACKEND", "vault")
+    monkeypatch.setenv("VAULT_ADDR", "https://vault.example.com")
+    monkeypatch.setenv("VAULT_TOKEN", "production-vault-token")
+    monkeypatch.setenv("TENANT_DATABASE_PASSWORD", "production-tenant-db-password")
+    monkeypatch.setenv("TENANT_SUPERSET_IMAGE", digest)
+    monkeypatch.setenv("BASE_SUPERSET_AUTO_START", "false")
+    monkeypatch.setenv("ALLOWED_SUPERSET_HOSTS", "*.superset.example.com")
+    monkeypatch.setenv("TENANT_SECRET_ENV_DIR", str(secret_dir))
+    get_settings.cache_clear()
+    try:
+        provisioner = DockerProvisioner(template_dir=template_dir)
+        result = provisioner.provision(
+            tenant_slug="tenant-prod",
+            port=8093,
+            redis_db=2,
+            admin_password=secret_values["SUPERSET_ADMIN_PASSWORD"],
+        )
+    finally:
+        get_settings.cache_clear()
+
+    compose_content = Path(result["compose_file"]).read_text()
+    config_content = Path(result["config_file"]).read_text()
+
+    rendered_compose = yaml.safe_load(compose_content)
+
+    assert set(rendered_compose["services"]) == {
+        "superset-tenant-prod-init",
+        "superset-tenant-prod",
+        "superset-tenant-prod-worker",
+    }
+    assert f'- "{secret_dir / "tenant-prod.env"}"' in compose_content
+    assert 'DEV_MODE: "false"' in compose_content
+    assert 'DEV_MODE: "true"' not in compose_content
+    assert "host.docker.internal" not in compose_content
+    assert "/superset:/app/superset" not in compose_content
+    assert "SUPERSET_SECRET_KEY:" not in compose_content
+    assert "SUPERSET_METADATA_DATABASE_URI:" not in compose_content
+    assert "CONTROL_PLANE_API_KEY:" not in compose_content
+    assert 'os.environ["SUPERSET_METADATA_DATABASE_URI"]' in config_content
+    assert result["superset_secret_key"] is None
+    assert result["admin_password"] == secret_values["SUPERSET_ADMIN_PASSWORD"]
+    for secret_value in secret_values.values():
+        assert secret_value not in compose_content
+        assert secret_value not in config_content
 
 
 @mock.patch("subprocess.run")

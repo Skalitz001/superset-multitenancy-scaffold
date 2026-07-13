@@ -47,6 +47,7 @@ variables, image layers, and generated tenant directories are not secret stores.
 | `TENANT_DATABASE_PORT` | No | Metadata DB port. | Usually `5432`. |
 | `TENANT_DATABASE_USER` | Yes | Metadata DB user. | Prefer a separate user per tenant instance. |
 | `TENANT_DATABASE_PASSWORD` | Yes | Metadata DB password. | Secret-manager value; never `superset` or `postgres`. |
+| `TENANT_SECRET_ENV_DIR` | No | Absolute host directory containing per-tenant runtime env files delivered by the secret system. | Required for production Docker provisioning; keep outside the source checkout and do not generate it from the control plane. |
 | `TENANT_REDIS_HOST` | No | Redis/cache host. | Use production Redis or managed equivalent. |
 | `TENANT_REDIS_PORT` | No | Redis/cache port. | Usually `6379`. |
 | `BASE_SUPERSET_AUTO_START` | No | Local helper for starting shared Superset services. | Must be disabled in production. |

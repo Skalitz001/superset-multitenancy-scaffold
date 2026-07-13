@@ -60,6 +60,17 @@ class DockerProvisioner:
         tenant_dir = self.template_dir / "tenants" / tenant_slug
         return tenant_dir, tenant_dir / "docker-compose.yml"
 
+    def _is_production(self) -> bool:
+        return self.settings.app_env.lower() in {"prod", "production"}
+
+    def _tenant_secret_env_file(self, resource_slug: str) -> Path:
+        secret_dir = Path(self.settings.tenant_secret_env_dir).expanduser()
+        if not secret_dir.is_absolute():
+            raise RuntimeError("TENANT_SECRET_ENV_DIR must be an absolute path")
+        if not resource_slug or Path(resource_slug).name != resource_slug:
+            raise ValueError("Unsafe tenant resource slug for secret env file")
+        return secret_dir / f"{resource_slug}.env"
+
     def _run_compose(self, tenant_slug: str, compose_args: list[str], error_context: str) -> None:
         tenant_dir, compose_file = self._tenant_dir_and_compose_file(tenant_slug)
         if not compose_file.exists():
@@ -161,6 +172,21 @@ class DockerProvisioner:
     ) -> dict:
         """Provision tenant database, render configuration files, and start docker compose stack."""
         resource_slug = instance_slug or tenant_slug
+        production = self._is_production()
+        secret_env_file = self._tenant_secret_env_file(resource_slug)
+        if production:
+            if not secret_env_file.is_file():
+                raise RuntimeError(f"Production tenant secret env file is missing: {secret_env_file}")
+            if secret_env_file.stat().st_mode & 0o077:
+                raise RuntimeError(f"Production tenant secret env file is too permissive: {secret_env_file}")
+            try:
+                secret_env_file.resolve().relative_to(self.template_dir.resolve())
+            except ValueError:
+                pass
+            else:
+                raise RuntimeError("Production tenant secret env file must be outside the generated tenant directory")
+            if not admin_password:
+                raise RuntimeError("Production provisioning requires an explicit Superset admin password")
         log.info(f"Provisioning tenant '{tenant_slug}' as resource '{resource_slug}' on port {port}, redis db {redis_db}")
         self.ensure_base_services_running()
         
@@ -172,13 +198,15 @@ class DockerProvisioner:
         tenant_dir = self.template_dir / "tenants" / resource_slug
         ensure_private_directory(tenant_dir)
 
-        final_secret_key = secret_key or secrets.token_hex(32)
-        final_admin_password = admin_password or secrets.token_urlsafe(12)
-        guest_token_secret = secrets.token_hex(32)
+        final_secret_key = secret_key or (None if production else secrets.token_hex(32))
+        final_admin_password = admin_password or (None if production else secrets.token_urlsafe(12))
+        guest_token_secret = None if production else secrets.token_hex(32)
 
         template_vars = {
             "tenant_slug": tenant_slug,
             "instance_slug": resource_slug,
+            "production": production,
+            "tenant_secret_env_file": str(secret_env_file),
             "tenant_slug_under": tenant_slug.replace("-", "_"),
             "instance_slug_under": resource_slug.replace("-", "_"),
             "port": port,

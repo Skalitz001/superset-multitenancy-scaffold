@@ -1,5 +1,6 @@
 {% set slug = instance_slug | default(tenant_slug) %}
 {% set control_plane_slug = tenant_slug %}
+{% set production = production | default(false) %}
 {% set slug_under = instance_slug_under | default(slug | replace('-', '_')) %}
 {% set web_port = port | default(8088) %}
 {% set r_db = redis_db | default(0) %}
@@ -7,7 +8,7 @@
 {% set guest_secret = guest_token_secret | default(superset_guest_token_jwt_secret) | default(secret) %}
 {% set admin_pass = admin_password | default('admin') %}
 {% set cp_api_key = control_plane_api_key | default('dev-control-plane-key') %}
-{% set cp_url = control_plane_url | default('http://host.docker.internal:8080') %}
+{% set cp_url = control_plane_url | default('http://control-plane:8080' if production else 'http://host.docker.internal:8080') %}
 {% set db_name = metadata_db | default(metadata_db_name) | default('superset_' ~ slug_under) %}
 {% set db_user = database_user | default('superset') %}
 {% set db_pass = database_password | default('superset') %}
@@ -18,6 +19,7 @@
 {% set r_port = redis_port | default('6379') %}
 {% set superset_image = image | default('superset-superset:latest') %}
 {% set dev_root = superset_dev_root | default('/home/desktop/superset') %}
+{% set secret_env_file = tenant_secret_env_file | default('/run/control-plane/tenant-secrets/' ~ slug ~ '.env') %}
 {% set dev_mounts = [
   dev_root ~ '/docker:/app/docker',
   dev_root ~ '/docker/pythonpath_dev/control_plane_security.py:/app/pythonpath/control_plane_security.py',
@@ -33,32 +35,49 @@ services:
     command: >
       /bin/sh -c "
       superset db upgrade &&
+{% if production %}
+      (superset fab create-admin --username admin --firstname Tenant --lastname Admin --email admin@{{ slug }}.local --password "$${SUPERSET_ADMIN_PASSWORD}" || true) &&
+      superset fab reset-password --username admin --password "$${SUPERSET_ADMIN_PASSWORD}" &&
+{% else %}
       (superset fab create-admin --username admin --firstname Tenant --lastname Admin --email admin@{{ slug }}.local --password {{ admin_password_shell | default(admin_pass) }} || true) &&
       superset fab reset-password --username admin --password {{ admin_password_shell | default(admin_pass) }} &&
+{% endif %}
       superset init
       "
+{% if production %}
+    env_file:
+      - "{{ secret_env_file }}"
+{% endif %}
     environment:
       SUPERSET_CONFIG_PATH: "/app/pythonpath/superset_config.py"
-      DEV_MODE: "true"
+      DEV_MODE: "{{ 'false' if production else 'true' }}"
       PORT: "8088"
+{% if not production %}
       SUPERSET_SECRET_KEY: "{{ secret }}"
       SUPERSET_METADATA_DATABASE_URI: "{{ db_uri }}"
+{% endif %}
       REDIS_DB: "{{ r_db }}"
       REDIS_HOST: "{{ r_host }}"
       REDIS_PORT: "{{ r_port }}"
       ENABLE_CONTROL_PLANE_SECURITY_MANAGER: "true"
       CONTROL_PLANE_URL: "{{ cp_url }}"
+{% if not production %}
       CONTROL_PLANE_API_KEY: "{{ cp_api_key }}"
+{% endif %}
       CONTROL_PLANE_TENANT_SLUG: "{{ control_plane_slug }}"
       CONTROL_PLANE_SYNC_ROLES_ON_LOGIN: "true"
     volumes:
       - ./superset_config.py:/app/pythonpath/superset_config.py
       - superset-{{ slug }}-home:/app/superset_home
+{% if not production %}
 {% for mount in dev_mounts %}
       - {{ mount }}
 {% endfor %}
+{% endif %}
+{% if not production %}
     extra_hosts:
       - "host.docker.internal:host-gateway"
+{% endif %}
     networks:
       - superset-shared
     restart: "no"
@@ -69,28 +88,40 @@ services:
     ports:
       - "{{ web_port }}:8088"
     command: ["/app/docker/docker-bootstrap.sh", "app"]
+{% if production %}
+    env_file:
+      - "{{ secret_env_file }}"
+{% endif %}
     environment:
       SUPERSET_CONFIG_PATH: "/app/pythonpath/superset_config.py"
-      DEV_MODE: "true"
+      DEV_MODE: "{{ 'false' if production else 'true' }}"
       PORT: "8088"
+{% if not production %}
       SUPERSET_SECRET_KEY: "{{ secret }}"
       SUPERSET_METADATA_DATABASE_URI: "{{ db_uri }}"
+{% endif %}
       REDIS_DB: "{{ r_db }}"
       REDIS_HOST: "{{ r_host }}"
       REDIS_PORT: "{{ r_port }}"
       ENABLE_CONTROL_PLANE_SECURITY_MANAGER: "true"
       CONTROL_PLANE_URL: "{{ cp_url }}"
+{% if not production %}
       CONTROL_PLANE_API_KEY: "{{ cp_api_key }}"
+{% endif %}
       CONTROL_PLANE_TENANT_SLUG: "{{ control_plane_slug }}"
       CONTROL_PLANE_SYNC_ROLES_ON_LOGIN: "true"
     volumes:
       - ./superset_config.py:/app/pythonpath/superset_config.py
       - superset-{{ slug }}-home:/app/superset_home
+{% if not production %}
 {% for mount in dev_mounts %}
       - {{ mount }}
 {% endfor %}
+{% endif %}
+{% if not production %}
     extra_hosts:
       - "host.docker.internal:host-gateway"
+{% endif %}
     networks:
       - superset-shared
     depends_on:
@@ -108,28 +139,40 @@ services:
     image: "{{ superset_image }}"
     container_name: superset-{{ slug }}-worker
     command: ["/app/docker/docker-bootstrap.sh", "worker"]
+{% if production %}
+    env_file:
+      - "{{ secret_env_file }}"
+{% endif %}
     environment:
       SUPERSET_CONFIG_PATH: "/app/pythonpath/superset_config.py"
-      DEV_MODE: "true"
+      DEV_MODE: "{{ 'false' if production else 'true' }}"
       PORT: "8088"
+{% if not production %}
       SUPERSET_SECRET_KEY: "{{ secret }}"
       SUPERSET_METADATA_DATABASE_URI: "{{ db_uri }}"
+{% endif %}
       REDIS_DB: "{{ r_db }}"
       REDIS_HOST: "{{ r_host }}"
       REDIS_PORT: "{{ r_port }}"
       ENABLE_CONTROL_PLANE_SECURITY_MANAGER: "true"
       CONTROL_PLANE_URL: "{{ cp_url }}"
+{% if not production %}
       CONTROL_PLANE_API_KEY: "{{ cp_api_key }}"
+{% endif %}
       CONTROL_PLANE_TENANT_SLUG: "{{ control_plane_slug }}"
       CONTROL_PLANE_SYNC_ROLES_ON_LOGIN: "true"
     volumes:
       - ./superset_config.py:/app/pythonpath/superset_config.py
       - superset-{{ slug }}-home:/app/superset_home
+{% if not production %}
 {% for mount in dev_mounts %}
       - {{ mount }}
 {% endfor %}
+{% endif %}
+{% if not production %}
     extra_hosts:
       - "host.docker.internal:host-gateway"
+{% endif %}
     networks:
       - superset-shared
     depends_on:

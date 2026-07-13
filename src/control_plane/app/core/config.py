@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     tenant_database_port: str = "5432"
     tenant_database_user: str = "superset"
     tenant_database_password: str = "superset"
+    tenant_secret_env_dir: str = "/run/control-plane/tenant-secrets"
     tenant_redis_host: str = "superset-redis-1"
     tenant_redis_port: str = "6379"
     allowed_data_source_hosts: str = ""
