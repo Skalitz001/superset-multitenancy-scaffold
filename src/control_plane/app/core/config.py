@@ -13,6 +13,10 @@ class Settings(BaseSettings):
     app_name: str = "Superset Multitenancy Control Plane"
     app_env: str = "development"
     max_request_body_bytes: int = Field(default=1048576, ge=1024, le=104857600)
+    rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
+    rate_limit_auth_requests: int = Field(default=20, ge=1, le=10000)
+    rate_limit_credentials_requests: int = Field(default=10, ge=1, le=10000)
+    rate_limit_provisioning_requests: int = Field(default=5, ge=1, le=10000)
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/superset_control_plane"
     database_pool_size: int = Field(default=10, ge=1, le=100)
     database_max_overflow: int = Field(default=10, ge=0, le=100)

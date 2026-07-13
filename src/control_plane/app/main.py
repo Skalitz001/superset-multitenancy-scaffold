@@ -18,6 +18,7 @@ from src.control_plane.app.db.session import SessionLocal, engine
 from src.control_plane.app.models.entities import InstanceHealthCheck, SupersetInstance, Tenant
 from src.control_plane.app.provisioning.docker_provisioner import DockerProvisioner
 from src.control_plane.app.security.request_limits import RequestBodyLimitMiddleware
+from src.control_plane.app.security.rate_limits import RequestRateLimitMiddleware
 from src.control_plane.app.security.redaction import redact_payload
 
 configure_logging()
@@ -35,6 +36,16 @@ app = FastAPI(
     ],
 )
 app.add_middleware(RequestBodyLimitMiddleware, max_body_bytes=settings.max_request_body_bytes)
+app.add_middleware(
+    RequestRateLimitMiddleware,
+    enabled=settings.app_env.lower() in {"prod", "production"},
+    window_seconds=settings.rate_limit_window_seconds,
+    limits={
+        "auth": settings.rate_limit_auth_requests,
+        "credentials": settings.rate_limit_credentials_requests,
+        "provisioning": settings.rate_limit_provisioning_requests,
+    },
+)
 app.include_router(router, prefix="/api/v1")
 
 static_dir = Path(__file__).resolve().parent / "static"

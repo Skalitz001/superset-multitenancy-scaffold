@@ -176,6 +176,7 @@ Minimum alerts:
 - Tenant Superset unhealthy for more than the configured window.
 - Metadata DB or Redis unavailable.
 - Repeated auth failures.
+- Rate-limit rejections or repeated credential/provisioning attempts from one source.
 - Secret access anomalies.
 - Docker host, daemon, or provisioning agent unavailable.
 - Disk, inode, memory, CPU, or tenant-density capacity threshold exceeded.

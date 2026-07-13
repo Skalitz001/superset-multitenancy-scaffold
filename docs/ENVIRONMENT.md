@@ -11,6 +11,10 @@ variables, image layers, and generated tenant directories are not secret stores.
 | --- | --- | --- | --- |
 | `APP_ENV` | No | Runtime mode. | Use `production` or `prod` for production. |
 | `MAX_REQUEST_BODY_BYTES` | No | Maximum declared or streamed HTTP request body size. | Defaults to `1048576` (1 MiB); set the reverse proxy to the same or a lower limit. |
+| `RATE_LIMIT_WINDOW_SECONDS` | No | Fixed window used by production process-local rate limits. | Defaults to `60`; keep aligned with the external proxy policy. |
+| `RATE_LIMIT_AUTH_REQUESTS` | No | Authentication/probe requests allowed per source per window. | Defaults to `20`; apply a stricter shared edge limit for internet-facing traffic. |
+| `RATE_LIMIT_CREDENTIALS_REQUESTS` | No | Credential issue/launch requests allowed per source per window. | Defaults to `10`; tune from measured operator workflows. |
+| `RATE_LIMIT_PROVISIONING_REQUESTS` | No | Provisioning requests allowed per source per window. | Defaults to `5`; keep low because provisioning is resource-intensive. |
 | `DATABASE_URL` | Yes | SQLAlchemy URL for the control-plane database. | Use `postgresql+psycopg` with managed or hardened PostgreSQL. Do not use local peer auth or default credentials. |
 | `DATABASE_POOL_SIZE` | No | Persistent control-plane database connections per process. | Size against the database connection budget; defaults to `10`. |
 | `DATABASE_MAX_OVERFLOW` | No | Temporary connections above the persistent pool per process. | Keep bounded; defaults to `10`. |

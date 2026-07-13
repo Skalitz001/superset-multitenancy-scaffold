@@ -55,7 +55,7 @@ safe enough to expose beyond a local machine.
 - [x] Enforce active user, tenant, and instance state on credential, launch, sync, and asset routes.
 - [ ] Revoke or downgrade Superset users and roles when control-plane access changes.
 - [ ] Add session revocation and reauthentication for destructive or secret-sensitive operations.
-- [ ] Add rate limits for authentication, credential issuance, probes, and provisioning.
+- [~] Add process-local rate limits for authentication, credential issuance, probes, and provisioning; shared reverse-proxy or Redis-backed enforcement remains required for multi-worker deployments.
 
 Relevant current surfaces:
 
