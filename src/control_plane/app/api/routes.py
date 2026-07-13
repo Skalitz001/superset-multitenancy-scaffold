@@ -943,13 +943,26 @@ def create_superset_admin_secret(
     return secret
 
 
-def resolve_superset_admin_auth(db: Session, instance: SupersetInstance, payload: SupersetAdminAuthRequest) -> SupersetCredentials:
+def resolve_superset_admin_auth(
+    db: Session,
+    instance: SupersetInstance,
+    payload: SupersetAdminAuthRequest,
+    *,
+    actor_user_id: int | None = None,
+    purpose: str = "superset_admin_auth",
+) -> SupersetCredentials:
     admin_username = payload.superset_admin_username
     admin_password = payload.superset_admin_password
     admin_provider = payload.superset_admin_provider
     if payload.superset_admin_secret_id is not None:
         try:
-            secret = load_superset_admin_secret(db, secret_id=payload.superset_admin_secret_id, instance=instance)
+            secret = load_superset_admin_secret(
+                db,
+                secret_id=payload.superset_admin_secret_id,
+                instance=instance,
+                actor_user_id=actor_user_id,
+                purpose=purpose,
+            )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         admin_username = secret.username
@@ -962,9 +975,22 @@ def resolve_superset_admin_auth(db: Session, instance: SupersetInstance, payload
 
 
 
-def resolve_default_superset_admin_auth(db: Session, instance: SupersetInstance, payload: SupersetAdminAuthRequest) -> SupersetCredentials:
+def resolve_default_superset_admin_auth(
+    db: Session,
+    instance: SupersetInstance,
+    payload: SupersetAdminAuthRequest,
+    *,
+    actor_user_id: int | None = None,
+    purpose: str = "superset_admin_auth",
+) -> SupersetCredentials:
     if payload.superset_admin_secret_id is not None or payload.superset_admin_password:
-        return resolve_superset_admin_auth(db, instance, payload)
+        return resolve_superset_admin_auth(
+            db,
+            instance,
+            payload,
+            actor_user_id=actor_user_id,
+            purpose=purpose,
+        )
 
     secret = (
         db.query(Secret)
@@ -982,7 +1008,13 @@ def resolve_default_superset_admin_auth(db: Session, instance: SupersetInstance,
             detail="No admin credential was provided and no saved admin credential exists for this instance",
         )
     try:
-        loaded = load_superset_admin_secret(db, secret_id=secret.id, instance=instance)
+        loaded = load_superset_admin_secret(
+            db,
+            secret_id=secret.id,
+            instance=instance,
+            actor_user_id=actor_user_id,
+            purpose=purpose,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return SupersetCredentials(base_url=instance.url, username=loaded.username, password=loaded.password, provider=loaded.provider)
@@ -1056,9 +1088,22 @@ def ensure_saved_docker_admin_secret(db: Session, instance: SupersetInstance, ac
     )
 
 
-def login_to_superset_admin(db: Session, instance: SupersetInstance, payload: SupersetAdminAuthRequest) -> tuple[SupersetClient, str, str]:
+def login_to_superset_admin(
+    db: Session,
+    instance: SupersetInstance,
+    payload: SupersetAdminAuthRequest,
+    *,
+    actor_user_id: int | None = None,
+    purpose: str = "superset_admin_auth",
+) -> tuple[SupersetClient, str, str]:
     client = SupersetClient(instance.url)
-    credentials = resolve_superset_admin_auth(db, instance, payload)
+    credentials = resolve_superset_admin_auth(
+        db,
+        instance,
+        payload,
+        actor_user_id=actor_user_id,
+        purpose=purpose,
+    )
     access_token = client.login(credentials)
     csrf_token = client.csrf_token(access_token)
     return client, access_token, csrf_token
@@ -1081,7 +1126,13 @@ def sync_user_to_superset(payload: SupersetUserSyncRequest, db: Session = Depend
     if not platform_role:
         raise HTTPException(status_code=404, detail="Platform role not found")
 
-    credentials = resolve_superset_admin_auth(db, instance, payload)
+    credentials = resolve_superset_admin_auth(
+        db,
+        instance,
+        payload,
+        actor_user_id=actor.user_id,
+        purpose="sync_user",
+    )
 
     try:
         sync_result = sync_control_plane_user_to_superset(
@@ -1167,7 +1218,13 @@ def issue_superset_credentials(
         superset_admin_password=payload.superset_admin_password,
         superset_admin_provider=payload.superset_admin_provider,
     )
-    credentials = resolve_default_superset_admin_auth(db, instance, admin_auth_payload)
+    credentials = resolve_default_superset_admin_auth(
+        db,
+        instance,
+        admin_auth_payload,
+        actor_user_id=actor.user_id,
+        purpose="issue_credentials",
+    )
 
     username = payload.superset_username or username_from_email(user.email)
     password = payload.superset_password or generate_superset_password(payload.password_length)
@@ -1393,7 +1450,13 @@ def list_superset_assets(payload: SupersetAdminAuthRequest, db: Session = Depend
         raise HTTPException(status_code=403, detail="Actor cannot list assets for this instance")
     _require_active_instance_context(db, instance)
     try:
-        client, access_token, _ = login_to_superset_admin(db, instance, payload)
+        client, access_token, _ = login_to_superset_admin(
+            db,
+            instance,
+            payload,
+            actor_user_id=actor.user_id,
+            purpose="list_assets",
+        )
         return {
             "instance_id": instance.id,
             "result": {
@@ -1416,7 +1479,13 @@ def create_superset_database(payload: SupersetDatabaseCreate, db: Session = Depe
     _require_active_instance_context(db, instance)
     _validate_data_source_uri(payload.sqlalchemy_uri)
     try:
-        client, access_token, csrf_token = login_to_superset_admin(db, instance, payload)
+        client, access_token, csrf_token = login_to_superset_admin(
+            db,
+            instance,
+            payload,
+            actor_user_id=actor.user_id,
+            purpose="create_database",
+        )
         result = client.create_database(
             access_token,
             csrf_token,
@@ -1455,7 +1524,13 @@ def create_superset_dataset(payload: SupersetDatasetCreate, db: Session = Depend
         raise HTTPException(status_code=403, detail="Actor cannot create datasets for this instance")
     _require_active_instance_context(db, instance)
     try:
-        client, access_token, csrf_token = login_to_superset_admin(db, instance, payload)
+        client, access_token, csrf_token = login_to_superset_admin(
+            db,
+            instance,
+            payload,
+            actor_user_id=actor.user_id,
+            purpose="create_dataset",
+        )
         result = client.create_dataset(
             access_token,
             csrf_token,
@@ -1495,7 +1570,13 @@ def create_superset_chart(payload: SupersetChartCreate, db: Session = Depends(ge
         raise HTTPException(status_code=403, detail="Actor cannot create charts for this instance")
     _require_active_instance_context(db, instance)
     try:
-        client, access_token, csrf_token = login_to_superset_admin(db, instance, payload)
+        client, access_token, csrf_token = login_to_superset_admin(
+            db,
+            instance,
+            payload,
+            actor_user_id=actor.user_id,
+            purpose="create_chart",
+        )
         result = client.create_chart(
             access_token,
             csrf_token,

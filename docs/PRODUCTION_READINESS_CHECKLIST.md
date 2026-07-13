@@ -73,7 +73,7 @@ Value added: removes credential disclosure risk and enables key rotation.
 - [ ] Add Superset `SECRET_KEY` rotation runbook using `PREVIOUS_SECRET_KEY` and `superset re-encrypt-secrets`.
 - [ ] Stop rendering long-lived secrets into generated compose/config files.
 - [ ] Stop saving generated admin/user passwords unless there is a defined credential retrieval and expiration policy.
-- [ ] Add secret access audit events with actor, tenant, target, and purpose.
+- [x] Add secret access audit events with actor, tenant, target, and purpose, without secret values.
 - [ ] Redact credentials from API errors, logs, generated files, and audit payloads.
 - [x] Add tests proving secret values are never returned by list/read endpoints.
 - [x] Revoke and remove both instance-admin and per-user credentials during instance deletion.

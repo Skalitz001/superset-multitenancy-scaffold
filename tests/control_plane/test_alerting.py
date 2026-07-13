@@ -1,3 +1,4 @@
+import json
 import logging
 
 import pytest
@@ -9,7 +10,7 @@ from src.control_plane.app.core.alerting import AUTH_FAILURE_ALERT_THRESHOLD, re
 from src.control_plane.app.core.metrics import metrics_registry
 from src.control_plane.app.core.request_context import reset_request_metadata, set_request_metadata
 from src.control_plane.app.db.session import Base
-from src.control_plane.app.models.entities import Status, SupersetInstance
+from src.control_plane.app.models.entities import AuditEvent, Status, SupersetInstance
 from src.control_plane.app.services.secrets import load_superset_admin_secret, store_superset_admin_secret
 
 
@@ -60,3 +61,46 @@ def test_secret_scope_mismatch_emits_alert(caplog):
 
     metrics_text = metrics_registry.render()
     assert 'secret_access_anomaly' in metrics_text
+
+
+def test_secret_access_records_actor_tenant_target_and_purpose_without_plaintext():
+    db = _session()
+    try:
+        instance = SupersetInstance(
+            tenant_id=7,
+            owner_user_id=1,
+            deployment_type="docker",
+            url="http://localhost:8089",
+            status=Status.active,
+        )
+        db.add(instance)
+        db.commit()
+        db.refresh(instance)
+        secret = store_superset_admin_secret(
+            db,
+            instance=instance,
+            username="admin",
+            password="secret-password",
+            provider="db",
+            actor_user_id=1,
+        )
+
+        loaded = load_superset_admin_secret(
+            db,
+            secret_id=secret.id,
+            instance=instance,
+            actor_user_id=42,
+            purpose="create_database",
+        )
+        event = db.query(AuditEvent).filter_by(action="secret.accessed").one()
+        payload = json.loads(event.payload_json)
+
+        assert loaded.password == "secret-password"
+        assert event.actor_user_id == 42
+        assert event.tenant_id == 7
+        assert event.target_id == str(secret.id)
+        assert payload == {"instance_id": instance.id, "purpose": "create_database"}
+        assert "secret-password" not in event.payload_json
+        assert "ciphertext" not in event.payload_json
+    finally:
+        db.close()

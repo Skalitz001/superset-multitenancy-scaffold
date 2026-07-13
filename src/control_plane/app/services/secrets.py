@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from src.control_plane.app.core.alerting import emit_alert
 from src.control_plane.app.core.config import get_settings
 from src.control_plane.app.models.entities import Secret, SupersetInstance
+from src.control_plane.app.services.audit import record_audit_event
 
 
 @dataclass(frozen=True)
@@ -97,7 +98,14 @@ def store_superset_admin_secret(
     return secret
 
 
-def load_superset_admin_secret(db: Session, *, secret_id: int, instance: SupersetInstance) -> SupersetAdminSecret:
+def load_superset_admin_secret(
+    db: Session,
+    *,
+    secret_id: int,
+    instance: SupersetInstance,
+    actor_user_id: int | None = None,
+    purpose: str | None = None,
+) -> SupersetAdminSecret:
     secret = db.get(Secret, secret_id)
     if not secret:
         emit_alert(
@@ -136,6 +144,16 @@ def load_superset_admin_secret(db: Session, *, secret_id: int, instance: Superse
             reason="decrypt_failed",
         )
         raise
+    if actor_user_id is not None and purpose:
+        record_audit_event(
+            db,
+            action="secret.accessed",
+            target_type="secret",
+            target_id=secret.id,
+            actor_user_id=actor_user_id,
+            tenant_id=instance.tenant_id,
+            payload={"instance_id": instance.id, "purpose": purpose},
+        )
     return SupersetAdminSecret(username=username, provider=provider, password=password)
 
 def store_superset_user_secret(
@@ -165,4 +183,3 @@ def store_superset_user_secret(
     db.commit()
     db.refresh(secret)
     return secret
-
