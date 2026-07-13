@@ -1,6 +1,9 @@
 # Environment Reference
 
-This file separates production-sensitive configuration from local development defaults. Values marked secret must come from a secret manager, Kubernetes Secret, or equivalent protected store in production.
+This file separates production-sensitive configuration from local development
+defaults. Values marked secret must come from a managed secret backend and be
+delivered as short-lived files or references. Docker Compose YAML, environment
+variables, image layers, and generated tenant directories are not secret stores.
 
 ## Control Plane
 
@@ -35,3 +38,25 @@ This file separates production-sensitive configuration from local development de
 ## Local-Only Variables
 
 `TENANT_SUPERSET_DEV_ROOT`, `BASE_SUPERSET_COMPOSE_DIR`, `BASE_SUPERSET_COMPOSE_FILE`, and `BASE_SUPERSET_SERVICES` are for local Docker Compose workflows. They should not be required by production deployment manifests.
+
+## Production Docker Configuration Contract
+
+The hardened Docker deployment requires the following settings or equivalent
+structured configuration. They are a target contract and are not implemented
+until startup validation and deployment templates consume them.
+
+| Setting | Secret | Purpose |
+| --- | --- | --- |
+| `CONTROL_PLANE_EXTERNAL_URL` | No | Canonical TLS URL used by operators and generated links. |
+| `CONTROL_PLANE_INTERNAL_URL` | No | Internal service URL reachable only from approved management networks. |
+| `TRUSTED_PROXY_CIDRS` | No | Networks allowed to supply forwarded client and scheme headers. |
+| `PROVISIONING_AGENT_URL` | No | Internal endpoint for the restricted Docker provisioning agent. |
+| `PROVISIONING_AGENT_CREDENTIAL_REF` | Yes | Reference to an audience-bound agent credential. |
+| `TENANT_RUNTIME_ROOT` | No | Dedicated host path for generated non-secret runtime state, outside the source checkout. |
+| `TENANT_SUPERSET_IMAGE_DIGEST` | No | Immutable production Superset image digest. |
+| `TENANT_METADATA_CREDENTIAL_REF` | Yes | Per-tenant metadata database credential reference. |
+| `TENANT_REDIS_CREDENTIAL_REF` | Yes | Per-tenant Redis and Celery credential/routing reference. |
+| `SUPERSET_FRAME_ANCESTORS` | No | Explicit production embedding origins used by CSP. |
+
+Docker secret files may be used as a delivery mechanism, but the source of truth
+must remain a managed backend with rotation, access audit, and recovery controls.

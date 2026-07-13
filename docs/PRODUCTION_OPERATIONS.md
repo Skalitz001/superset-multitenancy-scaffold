@@ -1,14 +1,55 @@
 # Production Operations Guide
 
-This guide is the production-facing companion to the local setup and integration notes. Existing Docker Compose and mock-source docs remain useful for development, but they are not production deployment instructions.
+This guide is the production-facing companion to the local setup and
+integration notes. The existing local Compose stack remains development-only. A
+separate hardened Docker Compose bundle is the initial controlled-production
+target; Kubernetes is optional when measured availability or scale requirements
+outgrow one Docker host.
 
 ## Supported Deployment Modes
 
 | Mode | Status | Notes |
 | --- | --- | --- |
-| Local Docker Compose | Development only | Useful for local provisioning, Superset API wiring, and mock data-source demos. Do not expose it as production. |
-| Single control-plane container plus managed PostgreSQL | Transitional | Acceptable for staging once real auth, secret storage, and migrations are configured. |
-| Kubernetes/Helm with managed PostgreSQL and Redis | Target production direction | Required for mature scheduling, NetworkPolicies, external secrets, autoscaling, and controlled rollouts. |
+| Local Docker Compose | Development only | Current source mounts, development flags, shared credentials, and host ports are not production controls. |
+| Hardened single-host Docker Compose | Initial production target | Suitable when workloads fit one host, managed state is external, planned maintenance is acceptable, and host-loss RTO is documented and tested. |
+| Manually managed multi-host Docker | Not a default target | Compose does not provide scheduling or failover. Use an orchestrator instead of inventing an untested host-placement layer. |
+| Kubernetes/Helm | Optional scale-out target | Adopt when multi-host rescheduling, stronger policy, autoscaling, or zero-downtime rollout requirements justify the operational cost. |
+
+## Can Docker Replace Kubernetes?
+
+Yes, for the intended initial rollout, provided production Docker is treated as
+a separate deployment product rather than a renamed development stack. It can
+support a private beta or controlled production service when:
+
+- A single hardened host has measured CPU, memory, disk, and tenant capacity.
+- PostgreSQL, Redis, secrets, logs, metrics, and backups survive loss of that host.
+- Planned maintenance is acceptable and the host rebuild/restore RTO is tested.
+- Tenant risk classes permit sharing one Docker daemon and kernel.
+- A reverse proxy provides TLS, stable tenant hostnames, request limits, and trusted forwarding.
+- A restricted provisioning agent controls Docker without exposing the raw socket to the web application.
+
+Docker Compose alone does not provide host-level high availability, automatic
+rescheduling, multi-host placement, or orchestrated zero-downtime rollouts. Move
+to Kubernetes or another scheduler when those are requirements rather than
+attempting to reproduce them with custom scripts.
+
+## Production Docker Reference Architecture
+
+- The reverse proxy is the only public container and routes the admin portal and tenant hostnames over TLS.
+- The control plane runs on an internal management network and uses managed PostgreSQL and a managed secret backend.
+- A restricted provisioning agent receives authenticated jobs from the control plane and owns narrowly scoped Docker operations.
+- Each tenant project has dedicated web and worker services, metadata credentials, Celery routing, volumes, and network policy.
+- Redis, metadata databases, data sources, and the control-plane service API are reachable only through explicit internal or egress rules.
+- Central logging, metrics, tracing, alerting, and backups live outside the Docker host.
+- Production images and Compose files are immutable release artifacts identified by digest and source revision.
+
+## Docker Production Acceptance Boundary
+
+Production Docker is not approved until Item 17 of the readiness checklist is
+complete and a staging drill demonstrates tenant provisioning, access,
+suspension, backup, full-host rebuild, restore, and deprovisioning. The deployment
+decision must record maximum tenant density, maintenance expectations, host-loss
+RPO/RTO, and the trigger for adopting an orchestrator.
 
 ## Tenant Lifecycle Workflows
 
@@ -97,6 +138,15 @@ This guide is the production-facing companion to the local setup and integration
 3. Disable launch/access issuance if authentication or role sync is degraded.
 4. Restore from last known-good image/config or fail over according to deployment mode.
 
+### Docker Host Loss
+
+1. Remove the failed host from reverse-proxy routing and fence its provisioning-agent credentials.
+2. Provision a patched replacement host from the approved host baseline.
+3. Pull the recorded image digests and production Compose release.
+4. Reconnect managed PostgreSQL, Redis, secret storage, telemetry, and backup services.
+5. Restore only persistent state that was intentionally host-local.
+6. Run control-plane, tenant login, role, dashboard, worker, and data-source smoke tests before restoring traffic.
+
 ## SLOs, Alerts, Dashboards, and Escalation
 
 Suggested initial SLOs:
@@ -115,6 +165,10 @@ Minimum alerts:
 - Metadata DB or Redis unavailable.
 - Repeated auth failures.
 - Secret access anomalies.
+- Docker host, daemon, or provisioning agent unavailable.
+- Disk, inode, memory, CPU, or tenant-density capacity threshold exceeded.
+- TLS certificate expiry or reverse-proxy routing failure.
+- Backup or scheduled restore-verification failure.
 - Migration job failure.
 
 Minimum dashboards:
@@ -124,6 +178,8 @@ Minimum dashboards:
 - Instance lifecycle counts.
 - Superset health by tenant.
 - Secret operations and audit volume.
+- Docker host and per-container resource saturation.
+- Capacity remaining for tenant placement, volumes, and queues.
 
 Escalation should route first to the platform operator on call, then to the data/security owner for tenant data or secret incidents.
 
@@ -136,4 +192,4 @@ The following docs are local or integration references, not production runbooks:
 - `docs/runbooks/DOCKER_SUPERSET_PROVISIONING.md`
 - `docs/integration/*`
 
-Production deployment work should update this guide, `docs/ENVIRONMENT.md`, and future Kubernetes/Helm documentation rather than changing local MVP notes into mixed-purpose instructions.
+Production deployment work should update this guide, `docs/ENVIRONMENT.md`, the production Docker release documentation, and any optional Kubernetes documentation rather than changing local MVP notes into mixed-purpose instructions.
