@@ -57,6 +57,7 @@ def record_audit_event(
     actor_user_id: int | None = None,
     tenant_id: int | None = None,
     payload: dict | None = None,
+    commit: bool = True,
 ) -> AuditEvent:
     audit_payload = redact_payload({**request_context_payload(), **(payload or {})})
     event = AuditEvent(
@@ -68,8 +69,11 @@ def record_audit_event(
         payload_json=json.dumps(audit_payload),
     )
     db.add(event)
-    db.commit()
-    db.refresh(event)
+    if commit:
+        db.commit()
+        db.refresh(event)
+    else:
+        db.flush()
     logger.info(
         "audit_event",
         extra={

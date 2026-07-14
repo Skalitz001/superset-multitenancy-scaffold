@@ -2081,21 +2081,6 @@ def provision_instance(
     )
     db.add(job)
     db.flush()
-    try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        if idempotency_key:
-            prior_request = db.query(ProvisioningIdempotencyKey).filter(
-                ProvisioningIdempotencyKey.actor_user_id == actor.user_id,
-                ProvisioningIdempotencyKey.idempotency_key == idempotency_key,
-            ).first()
-            if prior_request and prior_request.request_hash == request_hash:
-                prior_instance = db.get(SupersetInstance, prior_request.instance_id)
-                if prior_instance:
-                    return prior_instance
-        raise HTTPException(status_code=409, detail="Provisioning request conflicts with an existing allocation") from exc
-    db.refresh(instance)
     request_id = get_request_id()
 
     record_audit_event(
@@ -2113,8 +2098,25 @@ def provision_instance(
             "admin_username": payload.superset_admin_username,
             "job_id": job.id,
             "correlation_id": request_id,
-        }
+        },
+        commit=False,
     )
+
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        if idempotency_key:
+            prior_request = db.query(ProvisioningIdempotencyKey).filter(
+                ProvisioningIdempotencyKey.actor_user_id == actor.user_id,
+                ProvisioningIdempotencyKey.idempotency_key == idempotency_key,
+            ).first()
+            if prior_request and prior_request.request_hash == request_hash:
+                prior_instance = db.get(SupersetInstance, prior_request.instance_id)
+                if prior_instance:
+                    return prior_instance
+        raise HTTPException(status_code=409, detail="Provisioning request conflicts with an existing allocation") from exc
+    db.refresh(instance)
 
     # Trigger the DockerProvisioner's provision method asynchronously using FastAPI's BackgroundTasks.
     background_tasks.add_task(

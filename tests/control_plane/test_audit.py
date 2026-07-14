@@ -139,3 +139,22 @@ def test_audit_event_bulk_delete_is_rejected(bulk_delete):
         assert db.get(AuditEvent, audit_event.id) is not None
     finally:
         db.close()
+
+
+def test_audit_event_can_join_caller_transaction():
+    db = _session()
+    try:
+        event = record_audit_event(
+            db,
+            action="tenant.created",
+            target_type="tenant",
+            target_id="42",
+            commit=False,
+        )
+        assert event.id is not None
+
+        db.rollback()
+
+        assert db.scalar(select(AuditEvent).where(AuditEvent.id == event.id)) is None
+    finally:
+        db.close()

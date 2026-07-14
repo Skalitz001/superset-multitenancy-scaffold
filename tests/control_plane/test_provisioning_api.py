@@ -1628,3 +1628,25 @@ def test_provisioning_worker_honors_cancellation_before_docker(mock_docker_provi
         assert verified_job.current_step == "cancelled"
     finally:
         verify_db.close()
+
+
+@mock.patch("src.control_plane.app.api.routes.record_audit_event", side_effect=RuntimeError("audit unavailable"))
+def test_provisioning_rolls_back_when_audit_insert_fails(mock_record_audit):
+    client, db, actor_id, tenant_id = build_client()
+    payload = {
+        "tenant_id": tenant_id,
+        "deployment_type": "docker",
+        "port": 8089,
+        "redis_db": 1,
+        "superset_admin_password": "provided-admin-pw",
+    }
+
+    with pytest.raises(RuntimeError, match="audit unavailable"):
+        client.post("/api/v1/instances/provision", headers=auth_headers(actor_id), json=payload)
+
+    db.rollback()
+    assert db.query(SupersetInstance).count() == 0
+    assert db.query(ProvisioningIdempotencyKey).count() == 0
+    assert db.query(ProvisioningJob).count() == 0
+    assert db.query(AuditEvent).count() == 0
+    mock_record_audit.assert_called_once()
