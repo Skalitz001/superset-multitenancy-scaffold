@@ -1452,6 +1452,32 @@ def test_superset_user_operations_require_active_resources(mock_sync, endpoint, 
     mock_sync.assert_not_called()
 
 
+@mock.patch("src.control_plane.app.api.routes.sync_control_plane_user_to_superset")
+def test_sync_user_requires_control_plane_role_assignment(mock_sync):
+    client, db, actor_id, tenant_id = build_client()
+    role = PlatformRole(name="Assigned User", description="", level_rank=10)
+    user = User(email="unassigned-sync@example.local", display_name="Unassigned Sync")
+    instance = SupersetInstance(tenant_id=tenant_id, url="http://localhost:8089", status=Status.active)
+    db.add_all([role, user, instance])
+    db.commit()
+
+    response = client.post(
+        "/api/v1/superset/sync-user",
+        headers=auth_headers(actor_id),
+        json={
+            "instance_id": instance.id,
+            "user_id": user.id,
+            "platform_role_id": role.id,
+            "superset_admin_password": "adminpw",
+            "superset_password": "TargetPass123!",
+        },
+    )
+
+    assert response.status_code == 403
+    assert "role assignment" in response.json()["detail"]
+    mock_sync.assert_not_called()
+
+
 @mock.patch("src.control_plane.app.api.routes.login_to_superset_admin")
 @pytest.mark.parametrize(
     ("path", "payload"),

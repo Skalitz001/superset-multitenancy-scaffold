@@ -1374,6 +1374,18 @@ def sync_user_to_superset(payload: SupersetUserSyncRequest, db: Session = Depend
     if not platform_role:
         raise HTTPException(status_code=404, detail="Platform role not found")
 
+    assignment = (
+        db.query(UserTenantRole)
+        .filter(
+            UserTenantRole.user_id == user.id,
+            UserTenantRole.tenant_id == instance.tenant_id,
+            UserTenantRole.role_id == platform_role.id,
+        )
+        .first()
+    )
+    if not assignment:
+        raise HTTPException(status_code=403, detail="User does not have the requested role assignment in this tenant")
+
     credentials = resolve_superset_admin_auth(
         db,
         instance,
