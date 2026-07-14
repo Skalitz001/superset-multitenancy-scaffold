@@ -18,7 +18,7 @@ from src.control_plane.app.core.config import get_settings
 from src.control_plane.app.core.metrics import metrics_registry
 from src.control_plane.app.core.request_context import get_request_id, reset_request_id, set_request_id
 from src.control_plane.app.integrations.superset_client import SupersetClient, SupersetClientError, SupersetCredentials
-from src.control_plane.app.models.entities import InstanceHealthCheck, PlatformRole, ProvisioningIdempotencyKey, ProvisioningJob, Secret, Status, SupersetInstance, Tenant, User, UserTenantRole, utc_now
+from src.control_plane.app.models.entities import InstanceHealthCheck, OutboxEvent, PlatformRole, ProvisioningIdempotencyKey, ProvisioningJob, Secret, Status, SupersetInstance, Tenant, User, UserTenantRole, utc_now
 from src.control_plane.app.provisioning.docker_provisioner import DockerProvisioner
 from src.control_plane.app.provisioning.local_files import write_tenant_superset_config
 from src.control_plane.app.provisioning.superset import SupersetProvisioner
@@ -2028,6 +2028,50 @@ def _best_effort_provisioning_cleanup(provisioner: DockerProvisioner, instance_s
 
 
 
+def _mark_provisioning_outbox_event(
+    event_id: int,
+    *,
+    status: str,
+    last_error: str | None = None,
+    processed: bool = False,
+) -> None:
+    db = SessionLocal()
+    try:
+        event = db.get(OutboxEvent, event_id)
+        if not event:
+            return
+        event.status = status
+        event.last_error = redact_sensitive_text(last_error) if last_error else None
+        if processed:
+            event.processed_at = utc_now()
+        db.commit()
+    except Exception:
+        db.rollback()
+        log.warning("provisioning_outbox_state_update_failed", extra={"event_id": event_id})
+    finally:
+        db.close()
+
+
+def _dispatch_provisioning_outbox_event(event_id: int, task_kwargs: dict) -> None:
+    db = SessionLocal()
+    try:
+        event = db.get(OutboxEvent, event_id)
+        if not event or event.status != "pending":
+            return
+        event.status = "processing"
+        event.attempt_count += 1
+        event.available_at = utc_now()
+        event.last_error = None
+        db.commit()
+    finally:
+        db.close()
+    try:
+        _async_provision_task(**task_kwargs)
+    except Exception as exc:
+        _mark_provisioning_outbox_event(event_id, status="pending", last_error=str(exc))
+        raise
+    _mark_provisioning_outbox_event(event_id, status="processed", processed=True)
+
 def _async_provision_task(
     instance_id: int,
     tenant_slug: str,
@@ -2294,6 +2338,31 @@ def provision_instance(
     db.add(job)
     db.flush()
     request_id = get_request_id()
+    outbox_event = OutboxEvent(
+        event_type="instance.provision_requested",
+        aggregate_type="provisioning_job",
+        aggregate_id=str(job.id),
+        tenant_id=tenant.id,
+        actor_user_id=actor.user_id,
+        payload_json=json.dumps(
+            {
+                "instance_id": instance.id,
+                "job_id": job.id,
+                "tenant_id": tenant.id,
+                "tenant_slug": tenant.slug,
+                "instance_slug": resource_slug,
+                "port": port,
+                "redis_db": redis_db,
+                "admin_username": payload.superset_admin_username,
+                "admin_provider": payload.superset_admin_provider,
+                "admin_password_supplied": bool(payload.superset_admin_password),
+                "request_id": request_id,
+            },
+            sort_keys=True,
+        ),
+    )
+    db.add(outbox_event)
+    db.flush()
 
     record_audit_event(
         db,
@@ -2331,19 +2400,23 @@ def provision_instance(
     db.refresh(instance)
 
     # Trigger the DockerProvisioner's provision method asynchronously using FastAPI's BackgroundTasks.
+    task_kwargs = {
+        "instance_id": instance.id,
+        "tenant_slug": tenant.slug,
+        "instance_slug": resource_slug,
+        "port": port,
+        "redis_db": redis_db,
+        "actor_user_id": actor.user_id,
+        "job_id": job.id,
+        "admin_username": payload.superset_admin_username,
+        "admin_password": payload.superset_admin_password,
+        "admin_provider": payload.superset_admin_provider,
+        "request_id": request_id,
+    }
     background_tasks.add_task(
-        _async_provision_task,
-        instance_id=instance.id,
-        tenant_slug=tenant.slug,
-        instance_slug=resource_slug,
-        port=port,
-        redis_db=redis_db,
-        actor_user_id=actor.user_id,
-        job_id=job.id,
-        admin_username=payload.superset_admin_username,
-        admin_password=payload.superset_admin_password,
-        admin_provider=payload.superset_admin_provider,
-        request_id=request_id,
+        _dispatch_provisioning_outbox_event,
+        event_id=outbox_event.id,
+        task_kwargs=task_kwargs,
     )
 
     return instance

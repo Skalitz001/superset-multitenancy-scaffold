@@ -19,6 +19,7 @@ TIMESTAMP_COLUMNS = {
     "superset_instances": ("created_at", "updated_at"),
     "provisioning_idempotency_keys": ("created_at",),
     "provisioning_jobs": ("created_at",),
+    "provisioning_outbox_events": ("available_at", "created_at"),
     "secrets": ("created_at", "rotated_at"),
     "instance_health_checks": ("checked_at",),
     "audit_events": ("created_at",),
@@ -86,6 +87,24 @@ def test_alembic_baseline_creates_complete_control_plane_schema(tmp_path, monkey
         "lease_expires_at",
     }
 
+    assert {column["name"] for column in inspector.get_columns("provisioning_outbox_events")} >= {
+        "event_type",
+        "aggregate_type",
+        "aggregate_id",
+        "tenant_id",
+        "actor_user_id",
+        "payload_json",
+        "status",
+        "attempt_count",
+        "available_at",
+        "processed_at",
+        "last_error",
+    }
+
+    outbox_indexes = {index["name"] for index in inspector.get_indexes("provisioning_outbox_events")}
+    assert "ix_provisioning_outbox_status_available" in outbox_indexes
+    assert "ix_provisioning_outbox_tenant_created" in outbox_indexes
+
     indexes_by_table = {
         table: {index["name"] for index in inspector.get_indexes(table)}
         for table in ("tenants", "superset_instances", "secrets", "audit_events")
@@ -132,9 +151,15 @@ def test_alembic_baseline_creates_complete_control_plane_schema(tmp_path, monkey
     }
     assert "uq_secrets_target_name_version" in secret_unique_constraints
 
+    outbox_unique_constraints = {
+        constraint["name"]
+        for constraint in inspector.get_unique_constraints("provisioning_outbox_events")
+    }
+    assert "uq_provisioning_outbox_event_aggregate" in outbox_unique_constraints
+
     with engine.connect() as connection:
         current_heads, expected_heads = database_schema_revision_state(connection)
-    assert current_heads == expected_heads == ("20260616_0004",)
+    assert current_heads == expected_heads == ("20260714_0005",)
 
 
 def test_alembic_upgrade_and_downgrade_against_postgresql(monkeypatch):
@@ -182,7 +207,7 @@ def test_unmigrated_database_is_not_at_alembic_head(tmp_path, monkeypatch):
         current_heads, expected_heads = database_schema_revision_state(connection)
 
     assert current_heads == ()
-    assert expected_heads == ("20260616_0004",)
+    assert expected_heads == ("20260714_0005",)
 
 
 def test_production_init_refuses_to_create_missing_schema(monkeypatch):

@@ -19,6 +19,7 @@ REQUIRED_TABLES = {
     "superset_instances",
     "provisioning_idempotency_keys",
     "provisioning_jobs",
+    "provisioning_outbox_events",
     "secrets",
     "instance_health_checks",
     "audit_events",

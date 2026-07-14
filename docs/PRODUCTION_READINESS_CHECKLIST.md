@@ -202,7 +202,7 @@ half-created tenants, and invisible background failures.
 - [ ] Add integration tests for duplicate requests, failure during each step, retry, and deprovision.
 - [~] Persist allocated ports and Redis database assignments on instance rows with nullable unique constraints and release them on deletion; database names, queue assignments, and hostnames remain pending.
 - [~] Add job leases, cancellation, timeout handling, and a reconciler for work abandoned by a crashed worker; cancellation endpoints, worker checks, and expired-lease reconciliation are implemented, while durable worker timeouts and compensating cleanup remain pending.
-- [ ] Use a transactional outbox so provisioning requests and queued jobs cannot diverge.
+- [~] Use a transactional outbox so provisioning requests and queued jobs cannot diverge; provisioning now stores a password-free request event with the instance/idempotency/job transaction and claims it before background dispatch, while a durable worker, replay loop, and secret-safe retry payload remain pending.
 
 Relevant current surfaces:
 

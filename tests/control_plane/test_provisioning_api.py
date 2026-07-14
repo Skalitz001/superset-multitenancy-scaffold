@@ -14,7 +14,7 @@ from src.control_plane.app.core.request_context import get_request_id
 from src.control_plane.app.api import routes
 from src.control_plane.app.db.session import Base, get_db
 from src.control_plane.app.main import app
-from src.control_plane.app.models.entities import AuditEvent, PlatformRole, ProvisioningIdempotencyKey, ProvisioningJob, Secret, SupersetInstance, Tenant, User, UserTenantRole, Status
+from src.control_plane.app.models.entities import AuditEvent, OutboxEvent, PlatformRole, ProvisioningIdempotencyKey, ProvisioningJob, Secret, SupersetInstance, Tenant, User, UserTenantRole, Status
 from src.control_plane.app.security.auth import Actor
 from src.control_plane.app.services.secrets import decrypt_secret_value, store_superset_admin_secret
 
@@ -122,6 +122,14 @@ def test_provision_instance_success(mock_store_secret, mock_docker_provisioner_c
         assert job.status == "succeeded"
         assert job.current_step == "complete"
         assert job.attempt_count == 1
+        outbox_event = db.query(OutboxEvent).filter_by(aggregate_id=str(job.id)).one()
+        assert outbox_event.status == "processed"
+        assert outbox_event.processed_at is not None
+        outbox_payload = json.loads(outbox_event.payload_json)
+        assert outbox_payload["admin_password_supplied"] is True
+        assert outbox_payload["job_id"] == job.id
+        assert "provided-admin-pw" not in outbox_event.payload_json
+
 
         job_response = client.get(
             f"/api/v1/instances/{instance.id}/provisioning-job",
@@ -1663,6 +1671,7 @@ def test_provisioning_rolls_back_when_audit_insert_fails(mock_record_audit):
     assert db.query(ProvisioningIdempotencyKey).count() == 0
     assert db.query(ProvisioningJob).count() == 0
     assert db.query(AuditEvent).count() == 0
+    assert db.query(OutboxEvent).count() == 0
     mock_record_audit.assert_called_once()
 
 @mock.patch("src.control_plane.app.api.routes.revoke_superset_user_access")
