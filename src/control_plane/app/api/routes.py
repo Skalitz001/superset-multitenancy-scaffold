@@ -554,6 +554,7 @@ def delete_instance(instance_id: int, db: Session = Depends(get_db), actor: Acto
     instance = db.get(SupersetInstance, instance_id)
     if not instance:
         raise HTTPException(status_code=404, detail="Instance not found")
+    _require_instance_visible(db, actor, instance, "manage")
     if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot delete this instance")
     if instance.status == Status.deleted:
@@ -629,6 +630,7 @@ def activate_instance_if_healthy(instance_id: int, db: Session = Depends(get_db)
     instance = db.get(SupersetInstance, instance_id)
     if not instance:
         raise HTTPException(status_code=404, detail="Instance not found")
+    _require_instance_visible(db, actor, instance, "manage")
     if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot activate this instance")
     client = SupersetClient(instance.url)
@@ -661,6 +663,7 @@ def update_instance_lifecycle(
     instance = db.get(SupersetInstance, instance_id)
     if not instance:
         raise HTTPException(status_code=404, detail="Instance not found")
+    _require_instance_visible(db, actor, instance, "manage")
     if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot update this instance")
     try:
@@ -740,6 +743,7 @@ def record_instance_health_check(instance_id: int, db: Session = Depends(get_db)
     instance = db.get(SupersetInstance, instance_id)
     if not instance:
         raise HTTPException(status_code=404, detail="Instance not found")
+    _require_instance_visible(db, actor, instance, "manage")
     if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot check this instance")
     client = SupersetClient(instance.url)
@@ -1011,6 +1015,7 @@ def create_superset_admin_secret(
     instance = db.get(SupersetInstance, payload.instance_id)
     if not instance:
         raise HTTPException(status_code=404, detail="Instance not found")
+    _require_instance_visible(db, actor, instance, "manage")
     if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot store secrets for this instance")
 
@@ -1218,6 +1223,7 @@ def sync_user_to_superset(payload: SupersetUserSyncRequest, db: Session = Depend
     instance = db.get(SupersetInstance, payload.instance_id)
     if not instance:
         raise HTTPException(status_code=404, detail="Instance not found")
+    _require_instance_visible(db, actor, instance, "manage")
     if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot sync users for this instance")
     _require_active_instance_context(db, instance)
@@ -1288,6 +1294,7 @@ def revoke_user_from_superset(
     instance = db.get(SupersetInstance, payload.instance_id)
     if not instance:
         raise HTTPException(status_code=404, detail="Instance not found")
+    _require_instance_visible(db, actor, instance, "manage")
     if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot revoke users for this instance")
     if instance.status == Status.deleted:
@@ -1350,6 +1357,7 @@ def issue_superset_credentials(
     instance = db.get(SupersetInstance, payload.instance_id)
     if not instance:
         raise HTTPException(status_code=404, detail="Instance not found")
+    _require_instance_visible(db, actor, instance, "manage")
     if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot issue credentials for this instance")
     _require_active_instance_context(db, instance)
@@ -1620,6 +1628,7 @@ def list_superset_assets(payload: SupersetAdminAuthRequest, db: Session = Depend
     instance = db.get(SupersetInstance, payload.instance_id)
     if not instance:
         raise HTTPException(status_code=404, detail="Instance not found")
+    _require_instance_visible(db, actor, instance, "manage")
     if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot list assets for this instance")
     _require_active_instance_context(db, instance)
@@ -1648,6 +1657,7 @@ def create_superset_database(payload: SupersetDatabaseCreate, db: Session = Depe
     instance = db.get(SupersetInstance, payload.instance_id)
     if not instance:
         raise HTTPException(status_code=404, detail="Instance not found")
+    _require_instance_visible(db, actor, instance, "manage")
     if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot create databases for this instance")
     _require_active_instance_context(db, instance)
@@ -1694,6 +1704,7 @@ def create_superset_dataset(payload: SupersetDatasetCreate, db: Session = Depend
     instance = db.get(SupersetInstance, payload.instance_id)
     if not instance:
         raise HTTPException(status_code=404, detail="Instance not found")
+    _require_instance_visible(db, actor, instance, "manage")
     if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot create datasets for this instance")
     _require_active_instance_context(db, instance)
@@ -1740,6 +1751,7 @@ def create_superset_chart(payload: SupersetChartCreate, db: Session = Depends(ge
     instance = db.get(SupersetInstance, payload.instance_id)
     if not instance:
         raise HTTPException(status_code=404, detail="Instance not found")
+    _require_instance_visible(db, actor, instance, "manage")
     if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot create charts for this instance")
     _require_active_instance_context(db, instance)
@@ -1795,6 +1807,7 @@ def sync_superset_role_permissions_local(payload: SupersetRolePermissionSyncRequ
     instance = db.get(SupersetInstance, payload.instance_id)
     if not instance:
         raise HTTPException(status_code=404, detail="Instance not found")
+    _require_instance_visible(db, actor, instance, "manage")
     if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot sync role permissions for this instance")
     _require_active_instance_context(db, instance)
@@ -2300,6 +2313,7 @@ def deprovision_instance(
     if not instance:
         raise HTTPException(status_code=404, detail="Instance not found")
 
+    _require_instance_visible(db, actor, instance, "manage")
     if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot deprovision instances for this tenant")
 
@@ -2354,6 +2368,7 @@ def get_instance_containers(
     if not instance:
         raise HTTPException(status_code=404, detail="Instance not found")
 
+    _require_instance_visible(db, actor, instance, "manage")
     if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot view container status for this tenant")
 
@@ -2465,6 +2480,7 @@ def cancel_provisioning_job(
     instance = db.get(SupersetInstance, instance_id)
     if not instance:
         raise HTTPException(status_code=404, detail="Instance not found")
+    _require_instance_visible(db, actor, instance, "manage")
     if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot cancel provisioning for this tenant")
     job = db.query(ProvisioningJob).filter(ProvisioningJob.instance_id == instance.id).first()

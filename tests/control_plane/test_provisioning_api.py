@@ -1181,7 +1181,7 @@ def test_create_superset_assets_rejects_cross_tenant_actor(mock_login, path, pay
         json={"instance_id": instance.id, "superset_admin_password": "adminpw", **payload},
     )
 
-    assert response.status_code == 403
+    assert response.status_code == 404
     mock_login.assert_not_called()
 
 

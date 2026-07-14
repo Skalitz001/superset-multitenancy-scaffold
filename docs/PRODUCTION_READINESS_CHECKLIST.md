@@ -145,7 +145,7 @@ Value added: prevents cross-tenant data exposure and limits blast radius.
 - [x] Restrict Superset probe endpoints to operator users or remove them from production.
 - [~] Validate that requested users, tenants, roles, and instances belong to the same allowed scope.
 - [x] Add pagination and search filters to list endpoints.
-- [~] Add consistent error semantics that do not leak resource existence across tenant boundaries; scoped instance read paths now normalize unknown and out-of-scope instances to `404`, while mutation-path normalization remains pending.
+- [~] Add consistent error semantics that do not leak resource existence across tenant boundaries; instance-scoped reads and mutations now normalize unknown and out-of-scope instances to `404`, while tenant/user mutation normalization remains pending.
 - [x] Add route-level tests for cross-tenant read and write denial.
 - [x] Add OpenAPI tags/metadata marking public, tenant-admin, platform-admin, and service-only routes.
 - [x] Restrict user creation to global Super Admins and validate active tenant/instance owner references against actor scope.
