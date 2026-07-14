@@ -490,8 +490,12 @@ def health():
 def create_user(payload: UserCreate, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     if not has_global_super_admin(db, actor.user_id):
         raise HTTPException(status_code=403, detail="Only Super Admin can create users")
+    if get_settings().app_env.lower() in {"prod", "production"} and not payload.external_identity_id:
+        raise HTTPException(status_code=422, detail="external_identity_id is required for production users")
     if db.query(User).filter(User.email == payload.email).first():
         raise HTTPException(status_code=409, detail="User email already exists")
+    if payload.external_identity_id and db.query(User).filter(User.external_identity_id == payload.external_identity_id).first():
+        raise HTTPException(status_code=409, detail="External identity already belongs to a user")
     user = User(**payload.model_dump(), created_by=actor.user_id)
     db.add(user)
     db.flush()

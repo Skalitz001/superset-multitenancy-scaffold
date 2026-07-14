@@ -116,9 +116,10 @@ def test_alembic_baseline_creates_complete_control_plane_schema(tmp_path, monkey
     assert "ix_revoked_sessions_expires" in revoked_indexes
     indexes_by_table = {
         table: {index["name"] for index in inspector.get_indexes(table)}
-        for table in ("tenants", "superset_instances", "secrets", "audit_events")
+        for table in ("users", "tenants", "superset_instances", "secrets", "audit_events")
     }
     assert "ix_tenants_parent_status" in indexes_by_table["tenants"]
+    assert "uq_users_external_identity_id" in indexes_by_table["users"]
     assert "ix_superset_instances_tenant_status" in indexes_by_table["superset_instances"]
     assert "ix_secrets_tenant_target" in indexes_by_table["secrets"]
     assert "ix_audit_events_tenant_created" in indexes_by_table["audit_events"]
@@ -168,7 +169,7 @@ def test_alembic_baseline_creates_complete_control_plane_schema(tmp_path, monkey
 
     with engine.connect() as connection:
         current_heads, expected_heads = database_schema_revision_state(connection)
-    assert current_heads == expected_heads == ("20260714_0006",)
+    assert current_heads == expected_heads == ("20260714_0007",)
 
 
 def test_alembic_upgrade_and_downgrade_against_postgresql(monkeypatch):
@@ -216,7 +217,7 @@ def test_unmigrated_database_is_not_at_alembic_head(tmp_path, monkeypatch):
         current_heads, expected_heads = database_schema_revision_state(connection)
 
     assert current_heads == ()
-    assert expected_heads == ("20260714_0006",)
+    assert expected_heads == ("20260714_0007",)
 
 
 def test_production_init_refuses_to_create_missing_schema(monkeypatch):

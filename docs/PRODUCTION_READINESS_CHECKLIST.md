@@ -41,7 +41,7 @@ tenant, identity, or deployment model.
 Value added: prevents trivial impersonation and makes every later admin workflow
 safe enough to expose beyond a local machine.
 
-- [~] Replace `X-Control-Plane-API-Key` plus `X-Actor-User-Id` trust with real user authentication; production now requires a signed bearer JWT mapped to an active external identity, while OIDC/SAML login remains pending.
+- [~] Replace `X-Control-Plane-API-Key` plus `X-Actor-User-Id` trust with real user authentication; production now requires a signed bearer JWT mapped to an active external identity, production-created users require that identity, and the database enforces one-to-one identity mapping, while OIDC/SAML login remains pending.
 - [ ] Add OIDC/SAML login for the admin portal.
 - [x] Add signed JWT validation with issuer, audience, expiry, clock-claim checks, and a configurable `kid` key ring for rotation; OIDC/SAML token issuance remains an integration responsibility.
 - [ ] Add CSRF protection for browser-based write operations.

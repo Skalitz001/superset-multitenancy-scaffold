@@ -141,6 +141,19 @@ def test_only_global_super_admin_can_create_users(client, db_session):
     assert allowed.status_code == 201
 
 
+def test_production_user_creation_requires_unique_external_identity(client, db_session, monkeypatch):
+    monkeypatch.setattr("src.control_plane.app.api.routes.get_settings", lambda: SimpleNamespace(app_env="production"))
+    actor = ids(db_session)["super"]
+    base_payload = {"email": "production-user@example.local", "display_name": "Production User"}
+    missing_identity = client.post("/api/v1/users", headers=headers(actor), json=base_payload)
+    assert missing_identity.status_code == 422
+    assert "external_identity_id" in missing_identity.json()["detail"]
+    created = client.post("/api/v1/users", headers=headers(actor), json={**base_payload, "external_identity_id": "oidc-production-user"})
+    assert created.status_code == 201
+    duplicate_identity = client.post("/api/v1/users", headers=headers(actor), json={**base_payload, "email": "another-production-user@example.local", "external_identity_id": "oidc-production-user"})
+    assert duplicate_identity.status_code == 409
+
+
 def test_owner_must_be_active_and_exist(client, db_session):
     data = ids(db_session)
     inactive = db_session.query(User).filter_by(email="target@example.local").one()
