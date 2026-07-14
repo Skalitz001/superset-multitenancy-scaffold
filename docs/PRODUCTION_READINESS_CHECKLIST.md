@@ -201,7 +201,7 @@ half-created tenants, and invisible background failures.
 - [ ] Add admin-secret bootstrap through a service account or one-time setup job, not a reusable admin password.
 - [ ] Add integration tests for duplicate requests, failure during each step, retry, and deprovision.
 - [ ] Reserve ports, database names, Redis/queue assignments, and hostnames in database rows protected by unique constraints.
-- [~] Add job leases, cancellation, timeout handling, and a reconciler for work abandoned by a crashed worker; initial lease timestamps are persisted, while reclaim and cancellation remain pending.
+- [~] Add job leases, cancellation, timeout handling, and a reconciler for work abandoned by a crashed worker; cancellation endpoints, worker checks, and expired-lease reconciliation are implemented, while durable worker timeouts and compensating cleanup remain pending.
 - [ ] Use a transactional outbox so provisioning requests and queued jobs cannot diverge.
 
 Relevant current surfaces:

@@ -1848,6 +1848,10 @@ def _async_provision_task(
     provisioning_status = "error"
     db = SessionLocal()
     try:
+        if _job_cancel_requested(db, job_id):
+            provisioning_status = "cancelled"
+            _mark_provisioning_cancelled(db, instance_id, job_id)
+            return
         _set_provisioning_job_state(
             db,
             job_id,
@@ -1864,6 +1868,11 @@ def _async_provision_task(
         if admin_password:
             provision_kwargs["admin_password"] = admin_password
         res = provisioner.provision(**provision_kwargs)
+        if _job_cancel_requested(db, job_id):
+            provisioner.deprovision(instance_slug)
+            provisioning_status = "cancelled"
+            _mark_provisioning_cancelled(db, instance_id, job_id)
+            return
         
         instance = db.query(SupersetInstance).filter(SupersetInstance.id == instance_id).first()
         if not instance:
@@ -1883,6 +1892,11 @@ def _async_provision_task(
         is_healthy = False
         for _ in range(24):
             time.sleep(5)
+            if _job_cancel_requested(db, job_id):
+                provisioner.deprovision(instance_slug)
+                provisioning_status = "cancelled"
+                _mark_provisioning_cancelled(db, instance_id, job_id)
+                return
             status_info = provisioner.get_containers_status(instance_slug)
             if status_info.get("status") == "active":
                 is_healthy = True
@@ -1952,7 +1966,7 @@ def _async_provision_task(
             status=provisioning_status,
             duration_seconds=duration_seconds,
         )
-        if provisioning_status != "active":
+        if provisioning_status not in {"active", "cancelled"}:
             emit_alert(
                 "failed_provisioning",
                 severity="critical",
@@ -2209,3 +2223,140 @@ def get_instance_containers(
         raise HTTPException(status_code=500, detail=status_info.get("error"))
 
     return status_info
+
+
+PROVISIONING_TERMINAL_STATUSES = {"succeeded", "failed", "suspended", "cancelled"}
+
+
+def _provisioning_job_payload(job: ProvisioningJob) -> dict:
+    return {
+        "id": job.id,
+        "instance_id": job.instance_id,
+        "tenant_id": job.tenant_id,
+        "status": job.status,
+        "current_step": job.current_step,
+        "attempt_count": job.attempt_count,
+        "last_error": job.last_error,
+        "created_at": job.created_at,
+        "started_at": job.started_at,
+        "completed_at": job.completed_at,
+        "lease_expires_at": job.lease_expires_at,
+    }
+
+
+def _job_cancel_requested(db: Session, job_id: int | None) -> bool:
+    if job_id is None:
+        return False
+    job = (
+        db.query(ProvisioningJob)
+        .execution_options(populate_existing=True)
+        .filter(ProvisioningJob.id == job_id)
+        .first()
+    )
+    return bool(job and job.status == "cancel_requested")
+
+
+def _mark_provisioning_cancelled(db: Session, instance_id: int, job_id: int | None) -> None:
+    instance = db.get(SupersetInstance, instance_id)
+    if instance and instance.status == Status.provisioning:
+        instance.status = Status.suspended
+    _set_provisioning_job_state(
+        db,
+        job_id,
+        status="cancelled",
+        current_step="cancelled",
+        last_error="Provisioning cancelled by operator",
+        completed=True,
+    )
+
+
+def reconcile_provisioning_jobs(db: Session, now=None) -> int:
+    now = now or utc_now()
+    jobs = (
+        db.query(ProvisioningJob)
+        .filter(
+            ProvisioningJob.status.in_(["running", "cancel_requested"]),
+            ProvisioningJob.lease_expires_at.is_not(None),
+            ProvisioningJob.lease_expires_at <= now,
+        )
+        .all()
+    )
+    for job in jobs:
+        if job.status == "cancel_requested":
+            job.status = "cancelled"
+            job.current_step = "cancelled"
+            job.last_error = job.last_error or "Provisioning cancelled after worker lease expiry"
+        else:
+            job.status = "failed"
+            job.current_step = "lease_expired"
+            job.last_error = "Provisioning worker lease expired"
+        job.completed_at = now
+        job.lease_expires_at = None
+        instance = db.get(SupersetInstance, job.instance_id)
+        if instance and instance.status == Status.provisioning:
+            instance.status = Status.suspended
+    db.commit()
+    return len(jobs)
+
+
+@router.post("/instances/{instance_id}/provisioning-job/cancel", tags=["tenant-admin"])
+def cancel_provisioning_job(
+    instance_id: int,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    instance = db.get(SupersetInstance, instance_id)
+    if not instance:
+        raise HTTPException(status_code=404, detail="Instance not found")
+    if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
+        raise HTTPException(status_code=403, detail="Actor cannot cancel provisioning for this tenant")
+    job = db.query(ProvisioningJob).filter(ProvisioningJob.instance_id == instance.id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Provisioning job not found")
+    if job.status in PROVISIONING_TERMINAL_STATUSES:
+        raise HTTPException(status_code=409, detail=f"Provisioning job is already {job.status}")
+    if job.status == "cancel_requested":
+        return _provisioning_job_payload(job)
+
+    now = utc_now()
+    if job.status == "queued":
+        instance.status = Status.suspended
+        job.status = "cancelled"
+        job.current_step = "cancelled"
+        job.last_error = "Provisioning cancelled before worker start"
+        job.completed_at = now
+        job.lease_expires_at = None
+    else:
+        job.status = "cancel_requested"
+        job.current_step = "cancellation_requested"
+        job.last_error = "Cancellation requested by operator"
+    db.commit()
+    record_audit_event(
+        db,
+        action="instance.provisioning_cancel_requested",
+        target_type="superset_instance",
+        target_id=instance.id,
+        actor_user_id=actor.user_id,
+        tenant_id=instance.tenant_id,
+        payload={"job_id": job.id, "status": job.status},
+    )
+    db.refresh(job)
+    return _provisioning_job_payload(job)
+
+
+@router.post("/provisioning/jobs/reconcile", tags=["platform-admin"])
+def reconcile_provisioning_jobs_endpoint(
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    _require_global_super_admin(db, actor)
+    reconciled = reconcile_provisioning_jobs(db)
+    record_audit_event(
+        db,
+        action="provisioning_jobs.reconciled",
+        target_type="provisioning_jobs",
+        target_id="expired-leases",
+        actor_user_id=actor.user_id,
+        payload={"reconciled": reconciled},
+    )
+    return {"reconciled": reconciled}

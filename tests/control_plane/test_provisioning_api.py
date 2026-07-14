@@ -1,3 +1,4 @@
+from datetime import timedelta
 import json
 from types import SimpleNamespace
 from unittest import mock
@@ -1530,3 +1531,100 @@ def test_provisioning_job_records_redacted_failure(mock_docker_provisioner_class
     assert job.attempt_count == 1
     assert job.lease_expires_at is None
     assert job.last_error == "password=[REDACTED]"
+
+
+def test_cancel_queued_provisioning_job_records_cancellation():
+    client, db, actor_id, tenant_id = build_client()
+    instance = SupersetInstance(tenant_id=tenant_id, url="http://localhost:8089", status=Status.provisioning)
+    db.add(instance)
+    db.flush()
+    db.add(ProvisioningJob(instance_id=instance.id, tenant_id=tenant_id, actor_user_id=actor_id))
+    db.commit()
+
+    response = client.post(
+        f"/api/v1/instances/{instance.id}/provisioning-job/cancel",
+        headers=auth_headers(actor_id),
+    )
+
+    assert response.status_code == 200
+    db.refresh(instance)
+    job = db.query(ProvisioningJob).filter_by(instance_id=instance.id).one()
+    assert response.json()["status"] == "cancelled"
+    assert instance.status == Status.suspended
+    assert job.status == "cancelled"
+    assert job.current_step == "cancelled"
+    assert job.completed_at is not None
+    assert job.lease_expires_at is None
+    assert db.query(AuditEvent).filter_by(action="instance.provisioning_cancel_requested").count() == 1
+
+
+def test_reconcile_expired_provisioning_job_marks_instance_failed():
+    client, db, actor_id, tenant_id = build_client()
+    instance = SupersetInstance(tenant_id=tenant_id, url="http://localhost:8089", status=Status.provisioning)
+    db.add(instance)
+    db.flush()
+    job = ProvisioningJob(
+        instance_id=instance.id,
+        tenant_id=tenant_id,
+        actor_user_id=actor_id,
+        status="running",
+        current_step="health_check",
+        attempt_count=1,
+        lease_expires_at=routes.utc_now() - timedelta(minutes=1),
+    )
+    db.add(job)
+    db.commit()
+
+    reconciled = routes.reconcile_provisioning_jobs(db, now=routes.utc_now())
+
+    assert reconciled == 1
+    db.refresh(instance)
+    db.refresh(job)
+    assert instance.status == Status.suspended
+    assert job.status == "failed"
+    assert job.current_step == "lease_expired"
+    assert job.last_error == "Provisioning worker lease expired"
+    assert job.completed_at is not None
+    assert job.lease_expires_at is None
+
+
+@mock.patch("src.control_plane.app.api.routes.DockerProvisioner")
+def test_provisioning_worker_honors_cancellation_before_docker(mock_docker_provisioner_class):
+    mock_provisioner = mock_docker_provisioner_class.return_value
+    client, db, actor_id, tenant_id = build_client()
+    instance = SupersetInstance(tenant_id=tenant_id, url="http://localhost:8089", status=Status.provisioning)
+    db.add(instance)
+    db.flush()
+    job = ProvisioningJob(
+        instance_id=instance.id,
+        tenant_id=tenant_id,
+        actor_user_id=actor_id,
+        status="cancel_requested",
+        current_step="cancellation_requested",
+    )
+    db.add(job)
+    db.commit()
+    instance_id = instance.id
+    job_id = job.id
+
+    with mock.patch("src.control_plane.app.api.routes.SessionLocal", return_value=db):
+        routes._async_provision_task(
+            instance_id=instance_id,
+            tenant_slug="tenant-a",
+            instance_slug="tenant-a-1",
+            port=8089,
+            redis_db=1,
+            actor_user_id=actor_id,
+            job_id=job_id,
+        )
+
+    mock_provisioner.provision.assert_not_called()
+    verify_db = sessionmaker(bind=db.get_bind())()
+    try:
+        verified_instance = verify_db.get(SupersetInstance, instance_id)
+        verified_job = verify_db.get(ProvisioningJob, job_id)
+        assert verified_instance.status == Status.suspended
+        assert verified_job.status == "cancelled"
+        assert verified_job.current_step == "cancelled"
+    finally:
+        verify_db.close()
