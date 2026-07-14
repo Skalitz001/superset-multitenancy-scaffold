@@ -41,13 +41,13 @@ tenant, identity, or deployment model.
 Value added: prevents trivial impersonation and makes every later admin workflow
 safe enough to expose beyond a local machine.
 
-- [ ] Replace `X-Control-Plane-API-Key` plus `X-Actor-User-Id` trust with real user authentication.
+- [~] Replace `X-Control-Plane-API-Key` plus `X-Actor-User-Id` trust with real user authentication; production now requires a signed bearer JWT mapped to an active external identity, while OIDC/SAML login remains pending.
 - [ ] Add OIDC/SAML login for the admin portal.
-- [ ] Add signed server-side sessions or JWT validation with issuer, audience, expiry, and key rotation.
+- [x] Add signed JWT validation with issuer, audience, expiry, clock-claim checks, and a configurable `kid` key ring for rotation; OIDC/SAML token issuance remains an integration responsibility.
 - [ ] Add CSRF protection for browser-based write operations.
 - [ ] Separate human admin auth from service-to-service auth.
 - [ ] Use OAuth client credentials, mTLS, or signed service tokens for Superset-to-control-plane calls.
-- [~] Reject the default `dev-control-plane-key` in production control-plane settings and tenant secret env files; human and service API keys are now separate and service-only context uses `X-Control-Plane-Service-API-Key`, while signed audience-bound tokens remain pending.
+- [~] Reject the default `dev-control-plane-key` in production control-plane settings and tenant secret env files; human and service API keys are separate, service-only context uses `X-Control-Plane-Service-API-Key`, and production human routes now reject the API-key shim.
 - [ ] Add explicit role-policy checks for each route, not only broad tenant-manage checks.
 - [ ] Add authorization tests for super admin, tenant admin, manager, user, and unauthorized actors.
 - [ ] Bind Superset login to an allowed tenant claim and reject tenant/instance mismatches.

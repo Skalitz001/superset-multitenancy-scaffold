@@ -23,6 +23,9 @@ variables, image layers, and generated tenant directories are not secret stores.
 | `DATABASE_CONNECT_TIMEOUT_SECONDS` | No | PostgreSQL connection establishment timeout. | Defaults to `10`. |
 | `DATABASE_STATEMENT_TIMEOUT_MS` | No | PostgreSQL server-side timeout applied to each connection. | Defaults to `30000`; tune from measured production queries. |
 | `CONTROL_PLANE_API_KEY` | Yes | Legacy local API-key shim. | Replace with real auth before production; never use `dev-control-plane-key`. |
+| `CONTROL_PLANE_JWT_KEYS` | Yes | Comma-separated `key-id:secret` HS256 verification key ring; retain prior keys during token rollover. | Required in production; each secret must be at least 32 bytes and must be delivered as a secret. |
+| `CONTROL_PLANE_JWT_ISSUER` | No | Required JWT `iss` claim. | Required in production and must match the identity provider configuration. |
+| `CONTROL_PLANE_JWT_AUDIENCE` | No | Required JWT `aud` value for control-plane access. | Required in production; reject tokens minted for another service. |
 | `SECRET_BACKEND` | No | Secret storage provider. | Must be `vault` in production; `local` is development/legacy-only. |
 | `SECRET_ENCRYPTION_KEY` | Yes | Development-only legacy encryption input. | Never use as the production secret store; migrate legacy rows before enabling Vault-only production. |
 | `VAULT_ADDR` | No | HTTPS address of the Vault server. | Required in production; query strings and fragments are rejected. |

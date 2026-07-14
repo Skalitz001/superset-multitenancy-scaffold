@@ -1,3 +1,9 @@
+import base64
+import hashlib
+import hmac
+import json
+import time
+from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -184,3 +190,85 @@ def test_global_super_admin_can_bind_active_owner(client, db_session):
 
     assert response.status_code == 201
     assert response.json()["owner_user_id"] == data["target"]
+
+
+def _jwt_token(subject: str, secret: str, *, issuer: str = "https://issuer.example.com", audience="control-plane", expires_at=None, key_id="active") -> str:
+    def encode(value):
+        return base64.urlsafe_b64encode(json.dumps(value, separators=(",", ":")).encode()).rstrip(b"=").decode()
+
+    now = int(time.time())
+    payload = {
+        "sub": subject,
+        "iss": issuer,
+        "aud": audience,
+        "iat": now,
+        "exp": expires_at if expires_at is not None else now + 300,
+    }
+    header = encode({"alg": "HS256", "kid": key_id, "typ": "JWT"})
+    claims = encode(payload)
+    signing_input = f"{header}.{claims}".encode()
+    signature = base64.urlsafe_b64encode(hmac.new(secret.encode(), signing_input, hashlib.sha256).digest()).rstrip(b"=").decode()
+    return f"{header}.{claims}.{signature}"
+
+
+def _production_jwt_settings():
+    return SimpleNamespace(
+        app_env="production",
+        control_plane_jwt_keys="active:production-jwt-secret-value-with-at-least-32-bytes,previous:previous-jwt-secret-value-with-at-least-32-bytes",
+        control_plane_jwt_issuer="https://issuer.example.com",
+        control_plane_jwt_audience="control-plane",
+    )
+
+
+def test_production_accepts_valid_rotating_bearer_token(client, db_session, monkeypatch):
+    monkeypatch.setattr("src.control_plane.app.security.auth.get_settings", _production_jwt_settings)
+    super_user = db_session.query(User).filter_by(email="super@example.local").one()
+    super_user.external_identity_id = "oidc-super"
+    db_session.commit()
+    token = _jwt_token("oidc-super", "previous-jwt-secret-value-with-at-least-32-bytes", key_id="previous")
+
+    response = client.post(
+        "/api/v1/tenants",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"name": "JWT Tenant", "slug": "jwt-tenant"},
+    )
+
+    assert response.status_code == 201
+    assert response.json()["slug"] == "jwt-tenant"
+
+
+def test_production_rejects_api_key_fallback_and_invalid_jwt_claims(client, db_session, monkeypatch):
+    monkeypatch.setattr("src.control_plane.app.security.auth.get_settings", _production_jwt_settings)
+    super_user = db_session.query(User).filter_by(email="super@example.local").one()
+    super_user.external_identity_id = "oidc-super-invalid"
+    db_session.commit()
+
+    api_key_response = client.post(
+        "/api/v1/tenants",
+        headers=headers(super_user.id),
+        json={"name": "API Key Tenant", "slug": "api-key-tenant"},
+    )
+    assert api_key_response.status_code == 401
+    assert "Bearer" in api_key_response.json()["detail"]
+
+    expired = _jwt_token("oidc-super-invalid", "production-jwt-secret-value-with-at-least-32-bytes", expires_at=int(time.time()) - 1)
+    expired_response = client.post(
+        "/api/v1/tenants",
+        headers={"Authorization": f"Bearer {expired}"},
+        json={"name": "Expired Tenant", "slug": "expired-tenant"},
+    )
+    assert expired_response.status_code == 401
+    assert expired_response.json()["detail"].startswith("Invalid Bearer")
+
+    wrong_audience = _jwt_token(
+        "oidc-super-invalid",
+        "production-jwt-secret-value-with-at-least-32-bytes",
+        audience="other-service",
+    )
+    wrong_audience_response = client.post(
+        "/api/v1/tenants",
+        headers={"Authorization": f"Bearer {wrong_audience}"},
+        json={"name": "Wrong Audience Tenant", "slug": "wrong-audience-tenant"},
+    )
+    assert wrong_audience_response.status_code == 401
+    assert wrong_audience_response.json()["detail"].startswith("Invalid Bearer")
