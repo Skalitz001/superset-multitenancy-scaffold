@@ -1532,6 +1532,7 @@ def test_provisioning_job_records_redacted_failure(_mock_sleep, mock_docker_prov
     assert job.attempt_count == 3
     assert job.lease_expires_at is None
     assert job.last_error == "password=[REDACTED]"
+    mock_provisioner.deprovision.assert_called_once_with("tenant-a")
 
 
 def test_cancel_queued_provisioning_job_records_cancellation():
@@ -1720,6 +1721,39 @@ def test_provisioning_retries_transient_docker_failure():
         assert job.attempt_count == 2
         assert job.last_error is None
         assert provisioner.provision.call_count == 2
+    finally:
+        db.close()
+        app.dependency_overrides.clear()
+
+def test_provisioning_health_failure_compensates_docker_resources():
+    client, db, actor_id, tenant_id = build_client()
+    try:
+        with mock.patch("src.control_plane.app.api.routes.DockerProvisioner") as docker_class, \
+             mock.patch("src.control_plane.app.api.routes.SessionLocal", return_value=db), \
+             mock.patch("src.control_plane.app.api.routes.time.sleep"):
+            provisioner = docker_class.return_value
+            provisioner.provision.return_value = {"admin_password": "generated-admin-pw"}
+            provisioner.get_containers_status.return_value = {"status": "error", "error": "container exited"}
+            response = client.post(
+                "/api/v1/instances/provision",
+                headers=auth_headers(actor_id),
+                json={
+                    "tenant_id": tenant_id,
+                    "deployment_type": "docker",
+                    "port": 8089,
+                    "redis_db": 1,
+                    "superset_admin_password": "provided-admin-pw",
+                },
+            )
+
+        assert response.status_code == 201
+        instance = db.query(SupersetInstance).filter_by(tenant_id=tenant_id).one()
+        job = db.query(ProvisioningJob).filter_by(instance_id=instance.id).one()
+        assert instance.status == Status.suspended
+        assert job.status == "suspended"
+        assert job.current_step == "health_check_failed"
+        assert job.last_error == "Superset containers did not become healthy before timeout"
+        provisioner.deprovision.assert_called_once_with("tenant-a")
     finally:
         db.close()
         app.dependency_overrides.clear()

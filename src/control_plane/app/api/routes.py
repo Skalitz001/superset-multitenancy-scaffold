@@ -1948,6 +1948,17 @@ def _provision_with_retries(
 
 
 
+def _best_effort_provisioning_cleanup(provisioner: DockerProvisioner, instance_slug: str) -> None:
+    try:
+        provisioner.deprovision(instance_slug)
+    except Exception as exc:
+        log.warning(
+            "provisioning_compensating_cleanup_failed",
+            extra={"instance_slug": instance_slug, "error": redact_sensitive_text(str(exc))},
+        )
+
+
+
 def _async_provision_task(
     instance_id: int,
     tenant_slug: str,
@@ -1965,6 +1976,7 @@ def _async_provision_task(
     request_id_token = set_request_id(request_id) if request_id else None
     started_at = time.monotonic()
     provisioning_status = "error"
+    provisioner: DockerProvisioner | None = None
     db = SessionLocal()
     try:
         if _job_cancel_requested(db, job_id):
@@ -2052,6 +2064,7 @@ def _async_provision_task(
                 job_status = "succeeded"
                 job_step = "complete"
             else:
+                _best_effort_provisioning_cleanup(provisioner, instance_slug)
                 instance.status = Status.suspended
                 provisioning_status = "suspended"
                 job_status = "suspended"
@@ -2067,6 +2080,8 @@ def _async_provision_task(
             )
     except Exception as exc:
         log.exception(f"Exception raised during provisioning of tenant: {tenant_slug}")
+        if provisioner is not None:
+            _best_effort_provisioning_cleanup(provisioner, instance_slug)
         try:
             db.rollback()
             instance = db.query(SupersetInstance).filter(SupersetInstance.id == instance_id).first()

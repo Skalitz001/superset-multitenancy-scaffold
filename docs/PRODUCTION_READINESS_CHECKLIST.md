@@ -195,7 +195,7 @@ half-created tenants, and invisible background failures.
 - [~] Add distributed locks around port/resource allocation and instance creation; PostgreSQL provisioning paths now use a transaction-scoped advisory lock, while explicit resource reservations and non-PostgreSQL multi-process coordination remain pending.
 - [~] Persist provisioning progress and terminal step errors in a database-backed provisioning job row; step history and durable worker execution remain pending.
 - [~] Add bounded Docker provisioning retries with 5/15-second backoff, persisted attempt counts, redacted retry errors, and terminal exhaustion; durable queue delivery, health-step retries, and compensating cleanup remain pending.
-- [ ] Add compensating cleanup for failed DB creation, config rendering, Superset init, and user sync.
+- [~] Add best-effort Docker stack cleanup for provisioning exceptions and failed health checks; database/config/Superset metadata rollback and user-sync compensation remain pending.
 - [ ] Stop using generated host ports as production routing identity.
 - [~] Record the configured `TENANT_SUPERSET_VERSION` on provisioned instances instead of hardcoded `3.1.0`; verifying it against image contents and release evidence remains pending.
 - [ ] Add admin-secret bootstrap through a service account or one-time setup job, not a reusable admin password.
