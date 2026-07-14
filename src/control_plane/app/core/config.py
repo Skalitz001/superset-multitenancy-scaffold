@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     log_dir: str = "./logs"
     trusted_proxy_cidrs: str = ""
     control_plane_api_key: str = "dev-control-plane-key"
+    control_plane_service_api_key: str = ""
     secret_backend: str = "local"
     secret_encryption_key: str = "dev-secret-encryption-key-change-me"
     secret_encryption_key_version: int = Field(default=1, ge=1, le=1000000)
@@ -65,6 +66,10 @@ class Settings(BaseSettings):
         failures = []
         if self.control_plane_api_key in {"", "dev-control-plane-key"}:
             failures.append("CONTROL_PLANE_API_KEY must be set to a non-development value")
+        if self.control_plane_service_api_key in {"", "dev-control-plane-key", "changeme"}:
+            failures.append("CONTROL_PLANE_SERVICE_API_KEY must be set to a non-development value")
+        elif self.control_plane_service_api_key == self.control_plane_api_key:
+            failures.append("CONTROL_PLANE_SERVICE_API_KEY must differ from CONTROL_PLANE_API_KEY")
         if self.secret_backend.strip().lower() != "vault":
             failures.append("SECRET_BACKEND must be vault in production")
         vault_url = urlsplit(self.vault_addr)

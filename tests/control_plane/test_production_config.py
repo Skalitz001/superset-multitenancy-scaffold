@@ -9,6 +9,7 @@ def test_production_settings_reject_development_defaults():
 
     message = str(exc.value)
     assert "CONTROL_PLANE_API_KEY" in message
+    assert "CONTROL_PLANE_SERVICE_API_KEY" in message
     assert "SECRET_BACKEND" in message
     assert "VAULT_ADDR" in message
     assert "VAULT_TOKEN" in message
@@ -25,6 +26,7 @@ def test_production_settings_accept_non_development_values():
         app_env="production",
         database_url="postgresql+psycopg://control:strong-password@control-plane-db:5432/control",
         control_plane_api_key="prod-control-plane-key",
+        control_plane_service_api_key="prod-service-api-key",
         secret_backend="vault",
         vault_addr="https://vault.example.com",
         vault_token="prod-vault-token",
@@ -55,6 +57,7 @@ def test_production_settings_reject_unsafe_database_urls(database_url):
             app_env="production",
             database_url=database_url,
             control_plane_api_key="prod-control-plane-key",
+            control_plane_service_api_key="prod-service-api-key",
             secret_backend="vault",
             vault_addr="https://vault.example.com",
             vault_token="prod-vault-token",

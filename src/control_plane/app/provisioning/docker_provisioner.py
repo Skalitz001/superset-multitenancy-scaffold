@@ -87,6 +87,7 @@ class DockerProvisioner:
             "SUPERSET_GUEST_TOKEN_JWT_SECRET",
             "SUPERSET_METADATA_DATABASE_URI",
             "CONTROL_PLANE_API_KEY",
+            "CONTROL_PLANE_SERVICE_API_KEY",
             "SUPERSET_ADMIN_PASSWORD",
         }
         missing = sorted(name for name in required if not values.get(name))
@@ -96,6 +97,11 @@ class DockerProvisioner:
             raise RuntimeError("Production tenant secret env file must not use a development control-plane API key")
         if values["CONTROL_PLANE_API_KEY"] != self.settings.control_plane_api_key:
             raise RuntimeError("Production tenant control-plane API key does not match the control-plane configuration")
+        configured_service_key = getattr(self.settings, "control_plane_service_api_key", "")
+        if values["CONTROL_PLANE_SERVICE_API_KEY"] in {"dev-control-plane-key", "changeme"}:
+            raise RuntimeError("Production tenant secret env file must not use a development service API key")
+        if values["CONTROL_PLANE_SERVICE_API_KEY"] != configured_service_key:
+            raise RuntimeError("Production tenant service API key does not match the control-plane configuration")
 
     def _run_compose(self, tenant_slug: str, compose_args: list[str], error_context: str) -> None:
         tenant_dir, compose_file = self._tenant_dir_and_compose_file(tenant_slug)
@@ -229,6 +235,9 @@ class DockerProvisioner:
         final_admin_password = admin_password or (None if production else secrets.token_urlsafe(12))
         guest_token_secret = None if production else secrets.token_hex(32)
 
+        service_api_key = getattr(self.settings, "control_plane_service_api_key", "")
+        if not isinstance(service_api_key, str) or not service_api_key:
+            service_api_key = self.settings.control_plane_api_key
         template_vars = {
             "tenant_slug": tenant_slug,
             "instance_slug": resource_slug,
@@ -247,6 +256,7 @@ class DockerProvisioner:
             "image": self.settings.tenant_superset_image,
             "superset_dev_root": self.settings.tenant_superset_dev_root,
             "control_plane_api_key": self.settings.control_plane_api_key,
+            "control_plane_service_api_key": service_api_key,
             "superset_secret_key": final_secret_key,
             "secret_key": final_secret_key,
             "guest_token_secret": guest_token_secret,

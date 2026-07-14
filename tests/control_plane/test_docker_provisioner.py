@@ -212,6 +212,7 @@ def test_production_provisioning_keeps_secrets_in_external_env_file(mock_run, mo
         "SUPERSET_GUEST_TOKEN_JWT_SECRET": "external-guest-secret-0001",
         "SUPERSET_METADATA_DATABASE_URI": "postgresql+psycopg2://tenant:external-db-password@db:5432/superset_tenant_prod",
         "CONTROL_PLANE_API_KEY": "production-control-plane-key",
+        "CONTROL_PLANE_SERVICE_API_KEY": "production-service-api-key",
         "SUPERSET_ADMIN_PASSWORD": "provided-admin-password",
     }
     (secret_dir / "tenant-prod.env").write_text(
@@ -227,6 +228,7 @@ def test_production_provisioning_keeps_secrets_in_external_env_file(mock_run, mo
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://control:strong-password@control-plane-db:5432/control")
     monkeypatch.setenv("CONTROL_PLANE_API_KEY", "production-control-plane-key")
+    monkeypatch.setenv("CONTROL_PLANE_SERVICE_API_KEY", "production-service-api-key")
     monkeypatch.setenv("SECRET_BACKEND", "vault")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.example.com")
     monkeypatch.setenv("VAULT_TOKEN", "production-vault-token")
@@ -527,10 +529,11 @@ def test_production_secret_env_file_rejects_development_control_plane_key(tmp_pa
         "SUPERSET_GUEST_TOKEN_JWT_SECRET=guest",
         "SUPERSET_METADATA_DATABASE_URI=postgresql://metadata",
         "CONTROL_PLANE_API_KEY=dev-control-plane-key",
+        "CONTROL_PLANE_SERVICE_API_KEY=production-service-api-key",
         "SUPERSET_ADMIN_PASSWORD=admin-password",
     ]) + "\n")
     provisioner = DockerProvisioner()
-    provisioner.settings = mock.Mock(control_plane_api_key="production-control-plane-key")
+    provisioner.settings = mock.Mock(control_plane_api_key="production-control-plane-key", control_plane_service_api_key="production-service-api-key")
 
     with pytest.raises(RuntimeError, match="development control-plane API key"):
         provisioner._validate_production_secret_env_file(secret_file)

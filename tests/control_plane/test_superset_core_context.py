@@ -27,9 +27,12 @@ def test_superset_security_context_returns_tenant_role_mapping():
     app.dependency_overrides[get_db] = override_get_db
     try:
         client = TestClient(app)
+        human_response = client.get("/api/v1/superset/security-context/tenant-a", headers={"X-Control-Plane-API-Key": "dev-control-plane-key"})
+        assert human_response.status_code == 401
+
         response = client.get(
             "/api/v1/superset/security-context/tenant-a",
-            headers={"X-Control-Plane-API-Key": "dev-control-plane-key"},
+            headers={"X-Control-Plane-Service-API-Key": "dev-control-plane-key"},
         )
         assert response.status_code == 200
         body = response.json()

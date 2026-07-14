@@ -8,6 +8,7 @@
 {% set guest_secret = guest_token_secret | default(superset_guest_token_jwt_secret) | default(secret) %}
 {% set admin_pass = admin_password | default('admin') %}
 {% set cp_api_key = control_plane_api_key | default('dev-control-plane-key') %}
+{% set cp_service_api_key = control_plane_service_api_key | default(cp_api_key) %}
 {% set cp_url = control_plane_url | default('http://control-plane:8080' if production else 'http://host.docker.internal:8080') %}
 {% set db_name = metadata_db | default(metadata_db_name) | default('superset_' ~ slug_under) %}
 {% set db_user = database_user | default('superset') %}
@@ -86,6 +87,7 @@ services:
       CONTROL_PLANE_URL: "{{ cp_url }}"
 {% if not production %}
       CONTROL_PLANE_API_KEY: "{{ cp_api_key }}"
+      CONTROL_PLANE_SERVICE_API_KEY: "{{ cp_service_api_key }}"
 {% endif %}
       CONTROL_PLANE_TENANT_SLUG: "{{ control_plane_slug }}"
       CONTROL_PLANE_SYNC_ROLES_ON_LOGIN: "true"
@@ -147,6 +149,7 @@ services:
       CONTROL_PLANE_URL: "{{ cp_url }}"
 {% if not production %}
       CONTROL_PLANE_API_KEY: "{{ cp_api_key }}"
+      CONTROL_PLANE_SERVICE_API_KEY: "{{ cp_service_api_key }}"
 {% endif %}
       CONTROL_PLANE_TENANT_SLUG: "{{ control_plane_slug }}"
       CONTROL_PLANE_SYNC_ROLES_ON_LOGIN: "true"
@@ -231,6 +234,7 @@ services:
       CONTROL_PLANE_URL: "{{ cp_url }}"
 {% if not production %}
       CONTROL_PLANE_API_KEY: "{{ cp_api_key }}"
+      CONTROL_PLANE_SERVICE_API_KEY: "{{ cp_service_api_key }}"
 {% endif %}
       CONTROL_PLANE_TENANT_SLUG: "{{ control_plane_slug }}"
       CONTROL_PLANE_SYNC_ROLES_ON_LOGIN: "true"
