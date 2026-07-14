@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 import base64
 import hashlib
 import hmac
@@ -11,13 +12,15 @@ from sqlalchemy.orm import Session
 from src.control_plane.app.core.alerting import record_auth_failure
 from src.control_plane.app.core.config import get_settings
 from src.control_plane.app.db.session import get_db
-from src.control_plane.app.models.entities import Status, User
+from src.control_plane.app.models.entities import RevokedSession, Status, User
 
 
 class Actor:
-    def __init__(self, user: User):
+    def __init__(self, user: User, *, session_id: str | None = None, session_expires_at: float | None = None):
         self.user = user
         self.user_id = user.id
+        self.session_id = session_id
+        self.session_expires_at = session_expires_at
 
 
 def _require_api_key(api_key: str | None, configured_key: str, failure_reason: str) -> bool:
@@ -131,6 +134,8 @@ def _decode_signed_access_token(token: str, settings) -> dict:
         raise ValueError("JWT was issued in the future")
     if not isinstance(claims.get("sub"), str) or not claims["sub"].strip():
         raise ValueError("JWT subject is required")
+    if not isinstance(claims.get("jti"), str) or not claims["jti"].strip():
+        raise ValueError("JWT ID is required")
     return claims
 
 
@@ -148,7 +153,15 @@ def _actor_from_signed_token(db: Session, token: str, settings) -> Actor:
     if not user:
         record_auth_failure("unknown_bearer_subject")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Bearer subject is not an active user")
-    return Actor(user)
+    if db.query(
+        RevokedSession
+    ).filter(
+        RevokedSession.jti == claims["jti"],
+        RevokedSession.expires_at > datetime.now(UTC),
+    ).first():
+        record_auth_failure("revoked_bearer_token")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Bearer session has been revoked")
+    return Actor(user, session_id=claims["jti"], session_expires_at=float(claims["exp"]))
 
 
 def get_current_actor(

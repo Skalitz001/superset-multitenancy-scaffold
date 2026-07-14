@@ -12,7 +12,7 @@ from sqlalchemy.pool import StaticPool
 
 from src.control_plane.app.db.session import Base, get_db
 from src.control_plane.app.main import app
-from src.control_plane.app.models.entities import PlatformRole, Status, Tenant, User, UserTenantRole
+from src.control_plane.app.models.entities import PlatformRole, RevokedSession, Status, Tenant, User, UserTenantRole
 
 API_HEADERS = {"X-Control-Plane-API-Key": "dev-control-plane-key"}
 
@@ -192,16 +192,18 @@ def test_global_super_admin_can_bind_active_owner(client, db_session):
     assert response.json()["owner_user_id"] == data["target"]
 
 
-def _jwt_token(subject: str, secret: str, *, issuer: str = "https://issuer.example.com", audience="control-plane", expires_at=None, key_id="active") -> str:
+def _jwt_token(subject: str, secret: str, *, issuer: str = "https://issuer.example.com", audience="control-plane", expires_at=None, key_id="active", jti=None) -> str:
     def encode(value):
         return base64.urlsafe_b64encode(json.dumps(value, separators=(",", ":")).encode()).rstrip(b"=").decode()
 
     now = int(time.time())
+    jti = jti or f"session-{subject}"
     payload = {
         "sub": subject,
         "iss": issuer,
         "aud": audience,
         "iat": now,
+        "jti": jti,
         "exp": expires_at if expires_at is not None else now + 300,
     }
     header = encode({"alg": "HS256", "kid": key_id, "typ": "JWT"})
@@ -272,3 +274,26 @@ def test_production_rejects_api_key_fallback_and_invalid_jwt_claims(client, db_s
     )
     assert wrong_audience_response.status_code == 401
     assert wrong_audience_response.json()["detail"].startswith("Invalid Bearer")
+
+
+def test_logout_revokes_unexpired_bearer_session(client, db_session, monkeypatch):
+    monkeypatch.setattr("src.control_plane.app.security.auth.get_settings", _production_jwt_settings)
+    super_user = db_session.query(User).filter_by(email="super@example.local").one()
+    super_user.external_identity_id = "oidc-logout"
+    db_session.commit()
+    token = _jwt_token("oidc-logout", "production-jwt-secret-value-with-at-least-32-bytes", jti="logout-session-1")
+    token_headers = {"Authorization": f"Bearer {token}"}
+
+    logout_response = client.post("/api/v1/auth/logout", headers=token_headers)
+
+    assert logout_response.status_code == 204
+    revoked = db_session.query(RevokedSession).filter_by(jti="logout-session-1").one()
+    assert revoked.user_id == super_user.id
+    assert revoked.expires_at is not None
+
+    denied = client.post(
+        "/api/v1/tenants",
+        headers=token_headers,
+        json={"name": "Revoked Tenant", "slug": "revoked-tenant"},
+    )
+    assert denied.status_code == 401

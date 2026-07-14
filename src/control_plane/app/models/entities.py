@@ -173,6 +173,22 @@ class OutboxEvent(Base):
     )
 
 
+class RevokedSession(Base):
+    __tablename__ = "revoked_sessions"
+    __table_args__ = (
+        UniqueConstraint("jti", name="uq_revoked_sessions_jti"),
+        Index("ix_revoked_sessions_expires", "expires_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    jti: Mapped[str] = mapped_column(String(255))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, server_default=func.now()
+    )
+
+
 class Secret(Base):
     __tablename__ = "secrets"
     __table_args__ = (

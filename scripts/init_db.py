@@ -20,6 +20,7 @@ REQUIRED_TABLES = {
     "provisioning_idempotency_keys",
     "provisioning_jobs",
     "provisioning_outbox_events",
+    "revoked_sessions",
     "secrets",
     "instance_health_checks",
     "audit_events",

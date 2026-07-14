@@ -4,7 +4,7 @@ import re
 import logging
 import secrets as secret_gen
 import time
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from ipaddress import ip_address
 from urllib.parse import urlsplit
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
@@ -18,7 +18,7 @@ from src.control_plane.app.core.config import get_settings
 from src.control_plane.app.core.metrics import metrics_registry
 from src.control_plane.app.core.request_context import get_request_id, reset_request_id, set_request_id
 from src.control_plane.app.integrations.superset_client import SupersetClient, SupersetClientError, SupersetCredentials
-from src.control_plane.app.models.entities import InstanceHealthCheck, OutboxEvent, PlatformRole, ProvisioningIdempotencyKey, ProvisioningJob, Secret, Status, SupersetInstance, Tenant, User, UserTenantRole, utc_now
+from src.control_plane.app.models.entities import InstanceHealthCheck, OutboxEvent, PlatformRole, RevokedSession, ProvisioningIdempotencyKey, ProvisioningJob, Secret, Status, SupersetInstance, Tenant, User, UserTenantRole, utc_now
 from src.control_plane.app.provisioning.docker_provisioner import DockerProvisioner
 from src.control_plane.app.provisioning.local_files import write_tenant_superset_config
 from src.control_plane.app.provisioning.superset import SupersetProvisioner
@@ -395,6 +395,34 @@ def _require_instance_visible(db: Session, actor: Actor, instance: SupersetInsta
     visible_tenant_ids = _visible_tenant_ids(db, actor)
     if visible_tenant_ids is not None and instance.tenant_id not in visible_tenant_ids:
         raise HTTPException(status_code=404, detail="Instance not found")
+
+
+@router.post("/auth/logout", status_code=204, tags=["public"])
+def logout_current_session(
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    if actor.session_id and actor.session_expires_at:
+        existing = db.query(RevokedSession).filter(RevokedSession.jti == actor.session_id).first()
+        if not existing:
+            db.add(
+                RevokedSession(
+                    jti=actor.session_id,
+                    user_id=actor.user_id,
+                    expires_at=datetime.fromtimestamp(actor.session_expires_at, tz=UTC),
+                )
+            )
+            record_audit_event(
+                db,
+                action="auth.session_revoked",
+                target_type="session",
+                target_id=hashlib.sha256(actor.session_id.encode("utf-8")).hexdigest(),
+                actor_user_id=actor.user_id,
+                payload={"reason": "logout"},
+                commit=False,
+            )
+            db.commit()
+    return None
 
 
 @router.get("/health", tags=["public"])
