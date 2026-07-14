@@ -193,7 +193,7 @@ half-created tenants, and invisible background failures.
 - [ ] Use a durable job queue such as Celery, RQ, Dramatiq, or an external workflow engine.
 - [~] Add actor-scoped, payload-fingerprinted idempotency keys for tenant/instance provisioning requests; durable queue delivery and reconciliation remain pending.
 - [~] Add distributed locks around port/resource allocation and instance creation; PostgreSQL provisioning paths now use a transaction-scoped advisory lock, while explicit resource reservations and non-PostgreSQL multi-process coordination remain pending.
-- [ ] Persist provisioning steps and step-level errors.
+- [~] Persist provisioning progress and terminal step errors in a database-backed provisioning job row; step history and durable worker execution remain pending.
 - [ ] Add retry policies with backoff and terminal failure states.
 - [ ] Add compensating cleanup for failed DB creation, config rendering, Superset init, and user sync.
 - [ ] Stop using generated host ports as production routing identity.
@@ -201,7 +201,7 @@ half-created tenants, and invisible background failures.
 - [ ] Add admin-secret bootstrap through a service account or one-time setup job, not a reusable admin password.
 - [ ] Add integration tests for duplicate requests, failure during each step, retry, and deprovision.
 - [ ] Reserve ports, database names, Redis/queue assignments, and hostnames in database rows protected by unique constraints.
-- [ ] Add job leases, cancellation, timeout handling, and a reconciler for work abandoned by a crashed worker.
+- [~] Add job leases, cancellation, timeout handling, and a reconciler for work abandoned by a crashed worker; initial lease timestamps are persisted, while reclaim and cancellation remain pending.
 - [ ] Use a transactional outbox so provisioning requests and queued jobs cannot diverge.
 
 Relevant current surfaces:

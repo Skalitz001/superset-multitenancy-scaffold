@@ -18,6 +18,7 @@ TIMESTAMP_COLUMNS = {
     "user_tenant_roles": ("created_at",),
     "superset_instances": ("created_at", "updated_at"),
     "provisioning_idempotency_keys": ("created_at",),
+    "provisioning_jobs": ("created_at",),
     "secrets": ("created_at", "rotated_at"),
     "instance_health_checks": ("checked_at",),
     "audit_events": ("created_at",),
@@ -72,6 +73,16 @@ def test_alembic_baseline_creates_complete_control_plane_schema(tmp_path, monkey
         "request_hash",
         "instance_id",
     }
+    assert {column["name"] for column in inspector.get_columns("provisioning_jobs")} >= {
+        "instance_id",
+        "tenant_id",
+        "actor_user_id",
+        "status",
+        "current_step",
+        "attempt_count",
+        "last_error",
+        "lease_expires_at",
+    }
 
     indexes_by_table = {
         table: {index["name"] for index in inspector.get_indexes(table)}
@@ -114,7 +125,7 @@ def test_alembic_baseline_creates_complete_control_plane_schema(tmp_path, monkey
 
     with engine.connect() as connection:
         current_heads, expected_heads = database_schema_revision_state(connection)
-    assert current_heads == expected_heads == ("20260616_0002",)
+    assert current_heads == expected_heads == ("20260616_0003",)
 
 
 def test_alembic_upgrade_and_downgrade_against_postgresql(monkeypatch):
@@ -162,7 +173,7 @@ def test_unmigrated_database_is_not_at_alembic_head(tmp_path, monkeypatch):
         current_heads, expected_heads = database_schema_revision_state(connection)
 
     assert current_heads == ()
-    assert expected_heads == ("20260616_0002",)
+    assert expected_heads == ("20260616_0003",)
 
 
 def test_production_init_refuses_to_create_missing_schema(monkeypatch):

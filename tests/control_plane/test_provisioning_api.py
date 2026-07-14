@@ -13,7 +13,7 @@ from src.control_plane.app.core.request_context import get_request_id
 from src.control_plane.app.api import routes
 from src.control_plane.app.db.session import Base, get_db
 from src.control_plane.app.main import app
-from src.control_plane.app.models.entities import AuditEvent, PlatformRole, ProvisioningIdempotencyKey, Secret, SupersetInstance, Tenant, User, UserTenantRole, Status
+from src.control_plane.app.models.entities import AuditEvent, PlatformRole, ProvisioningIdempotencyKey, ProvisioningJob, Secret, SupersetInstance, Tenant, User, UserTenantRole, Status
 from src.control_plane.app.security.auth import Actor
 from src.control_plane.app.services.secrets import decrypt_secret_value, store_superset_admin_secret
 
@@ -115,6 +115,17 @@ def test_provision_instance_success(mock_store_secret, mock_docker_provisioner_c
         assert instance is not None
         assert instance.status == Status.active
         assert instance.deployment_type == "docker"
+        job = db.query(ProvisioningJob).filter_by(instance_id=instance.id).one()
+        assert job.status == "succeeded"
+        assert job.current_step == "complete"
+        assert job.attempt_count == 1
+
+        job_response = client.get(
+            f"/api/v1/instances/{instance.id}/provisioning-job",
+            headers=auth_headers(actor_id),
+        )
+        assert job_response.status_code == 200
+        assert job_response.json()["status"] == "succeeded"
 
         mock_provisioner.provision.assert_called_once_with(
             tenant_slug="tenant-a",
@@ -175,6 +186,7 @@ def test_provision_instance_is_idempotent_for_the_same_actor_and_key(mock_docker
     assert second.json()["id"] == first.json()["id"]
     assert db.query(SupersetInstance).count() == 1
     assert db.query(ProvisioningIdempotencyKey).count() == 1
+    assert db.query(ProvisioningJob).count() == 1
     mock_provisioner.provision.assert_called_once()
 
 
@@ -1485,3 +1497,36 @@ def test_local_role_permission_sync_requires_active_instance_context(mock_copy_p
     assert response.status_code == 409
     assert "not active" in response.json()["detail"]
     mock_copy_permissions.assert_not_called()
+
+
+@mock.patch("src.control_plane.app.api.routes.DockerProvisioner")
+def test_provisioning_job_records_redacted_failure(mock_docker_provisioner_class):
+    mock_provisioner = mock.Mock()
+    mock_docker_provisioner_class.return_value = mock_provisioner
+    mock_provisioner.provision.side_effect = RuntimeError("password=super-secret")
+
+    client, db, actor_id, tenant_id = build_client()
+    payload = {
+        "tenant_id": tenant_id,
+        "deployment_type": "docker",
+        "port": 8089,
+        "redis_db": 1,
+        "superset_admin_password": "provided-admin-pw",
+    }
+
+    with mock.patch("src.control_plane.app.api.routes.SessionLocal", return_value=db):
+        response = client.post(
+            "/api/v1/instances/provision",
+            headers=auth_headers(actor_id),
+            json=payload,
+        )
+
+    assert response.status_code == 201
+    instance = db.query(SupersetInstance).filter_by(tenant_id=tenant_id).one()
+    job = db.query(ProvisioningJob).filter_by(instance_id=instance.id).one()
+    assert instance.status == Status.suspended
+    assert job.status == "failed"
+    assert job.current_step == "error"
+    assert job.attempt_count == 1
+    assert job.lease_expires_at is None
+    assert job.last_error == "password=[REDACTED]"

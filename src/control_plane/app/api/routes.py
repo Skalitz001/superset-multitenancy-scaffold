@@ -4,6 +4,7 @@ import re
 import logging
 import secrets as secret_gen
 import time
+from datetime import timedelta
 from ipaddress import ip_address
 from urllib.parse import urlsplit
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
@@ -17,7 +18,7 @@ from src.control_plane.app.core.config import get_settings
 from src.control_plane.app.core.metrics import metrics_registry
 from src.control_plane.app.core.request_context import get_request_id, reset_request_id, set_request_id
 from src.control_plane.app.integrations.superset_client import SupersetClient, SupersetClientError, SupersetCredentials
-from src.control_plane.app.models.entities import InstanceHealthCheck, PlatformRole, ProvisioningIdempotencyKey, Secret, Status, SupersetInstance, Tenant, User, UserTenantRole
+from src.control_plane.app.models.entities import InstanceHealthCheck, PlatformRole, ProvisioningIdempotencyKey, ProvisioningJob, Secret, Status, SupersetInstance, Tenant, User, UserTenantRole, utc_now
 from src.control_plane.app.provisioning.docker_provisioner import DockerProvisioner
 from src.control_plane.app.provisioning.local_files import write_tenant_superset_config
 from src.control_plane.app.provisioning.superset import SupersetProvisioner
@@ -55,6 +56,7 @@ from src.control_plane.app.schemas.entities import (
 )
 from src.control_plane.app.security.auth import Actor, get_current_actor, require_service_api_key
 from src.control_plane.app.security.hierarchy import ADMIN_RANK, can_assign_role, can_manage_tenant, get_descendant_tenant_ids, get_highest_scope_rank, has_global_super_admin
+from src.control_plane.app.security.redaction import redact_sensitive_text
 from src.control_plane.app.services.audit import record_audit_event
 from src.control_plane.app.services.instance_lifecycle import allowed_instance_transitions
 from src.control_plane.app.services.secrets import delete_secret_reference, load_superset_admin_secret, store_superset_admin_secret, store_superset_user_secret
@@ -127,6 +129,40 @@ def _lock_provisioning_allocator(db: Session) -> None:
             text("SELECT pg_advisory_xact_lock(:lock_key)"),
             {"lock_key": PROVISIONING_ALLOCATOR_LOCK_KEY},
         )
+
+
+def _set_provisioning_job_state(
+    db: Session,
+    job_id: int | None,
+    *,
+    status: str | None = None,
+    current_step: str | None = None,
+    last_error: str | None = None,
+    started: bool = False,
+    completed: bool = False,
+    increment_attempt: bool = False,
+) -> None:
+    if job_id is None:
+        return
+    job = db.get(ProvisioningJob, job_id)
+    if not job:
+        return
+    now = utc_now()
+    if status is not None:
+        job.status = status
+    if current_step is not None:
+        job.current_step = current_step
+    if last_error is not None:
+        job.last_error = last_error
+    if increment_attempt:
+        job.attempt_count += 1
+    if started:
+        job.started_at = now
+        job.lease_expires_at = now + timedelta(minutes=30)
+    if completed:
+        job.completed_at = now
+        job.lease_expires_at = None
+    db.commit()
 
 
 def _metadata_db_ref_for_slug(resource_slug: str) -> str:
@@ -555,6 +591,30 @@ def instance_health(instance_id: int, db: Session = Depends(get_db), actor: Acto
         return {"instance_id": instance.id, "base_url": instance.url, "health": client.health()}
     except SupersetClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get("/instances/{instance_id}/provisioning-job", tags=["tenant-admin"])
+def provisioning_job_status(instance_id: int, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
+    instance = db.get(SupersetInstance, instance_id)
+    if not instance:
+        raise HTTPException(status_code=404, detail="Instance not found")
+    _require_instance_visible(db, actor, instance, "view")
+    job = db.query(ProvisioningJob).filter(ProvisioningJob.instance_id == instance.id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Provisioning job not found")
+    return {
+        "id": job.id,
+        "instance_id": job.instance_id,
+        "tenant_id": job.tenant_id,
+        "status": job.status,
+        "current_step": job.current_step,
+        "attempt_count": job.attempt_count,
+        "last_error": job.last_error,
+        "created_at": job.created_at,
+        "started_at": job.started_at,
+        "completed_at": job.completed_at,
+        "lease_expires_at": job.lease_expires_at,
+    }
 
 
 @router.post("/instances/{instance_id}/activate-if-healthy", response_model=InstanceRead, tags=["tenant-admin"])
@@ -1776,6 +1836,7 @@ def _async_provision_task(
     port: int,
     redis_db: int,
     actor_user_id: int,
+    job_id: int | None = None,
     admin_username: str = "admin",
     admin_password: str | None = None,
     admin_provider: str = "db",
@@ -1787,6 +1848,14 @@ def _async_provision_task(
     provisioning_status = "error"
     db = SessionLocal()
     try:
+        _set_provisioning_job_state(
+            db,
+            job_id,
+            status="running",
+            current_step="docker_provision",
+            started=True,
+            increment_attempt=True,
+        )
         provisioner = DockerProvisioner()
         # 1. Run provisioner
         provision_kwargs = {"tenant_slug": tenant_slug, "port": port, "redis_db": redis_db}
@@ -1799,9 +1868,18 @@ def _async_provision_task(
         instance = db.query(SupersetInstance).filter(SupersetInstance.id == instance_id).first()
         if not instance:
             log.error(f"SupersetInstance with id {instance_id} not found in background task.")
+            _set_provisioning_job_state(
+                db,
+                job_id,
+                status="failed",
+                current_step="instance_missing",
+                last_error="Superset instance was not found",
+                completed=True,
+            )
             return
 
         # 2. Periodically check health check for up to 2 minutes
+        _set_provisioning_job_state(db, job_id, current_step="health_check")
         is_healthy = False
         for _ in range(24):
             time.sleep(5)
@@ -1816,12 +1894,14 @@ def _async_provision_task(
         instance = db.query(SupersetInstance).filter(SupersetInstance.id == instance_id).first()
         if instance:
             if is_healthy:
+                _set_provisioning_job_state(db, job_id, current_step="admin_login")
                 wait_for_superset_admin_login(
                     instance=instance,
                     username=admin_username,
                     password=res["admin_password"],
                     provider=admin_provider,
                 )
+                _set_provisioning_job_state(db, job_id, current_step="secret_storage")
                 store_superset_admin_secret(
                     db=db,
                     instance=instance,
@@ -1832,17 +1912,38 @@ def _async_provision_task(
                 )
                 instance.status = Status.active
                 provisioning_status = "active"
+                job_status = "succeeded"
+                job_step = "complete"
             else:
                 instance.status = Status.suspended
                 provisioning_status = "suspended"
+                job_status = "suspended"
+                job_step = "health_check_failed"
             db.commit()
+            _set_provisioning_job_state(
+                db,
+                job_id,
+                status=job_status,
+                current_step=job_step,
+                last_error=None if is_healthy else "Superset containers did not become healthy before timeout",
+                completed=True,
+            )
     except Exception as exc:
         log.exception(f"Exception raised during provisioning of tenant: {tenant_slug}")
         try:
+            db.rollback()
             instance = db.query(SupersetInstance).filter(SupersetInstance.id == instance_id).first()
             if instance:
                 instance.status = Status.suspended
                 db.commit()
+            _set_provisioning_job_state(
+                db,
+                job_id,
+                status="failed",
+                current_step="error",
+                last_error=redact_sensitive_text(str(exc)),
+                completed=True,
+            )
         except Exception:
             pass
     finally:
@@ -1959,6 +2060,13 @@ def provision_instance(
                 instance_id=instance.id,
             )
         )
+    job = ProvisioningJob(
+        instance_id=instance.id,
+        tenant_id=tenant.id,
+        actor_user_id=actor.user_id,
+    )
+    db.add(job)
+    db.flush()
     try:
         db.commit()
     except IntegrityError as exc:
@@ -1989,6 +2097,7 @@ def provision_instance(
             "redis_db": redis_db,
             "instance_slug": resource_slug,
             "admin_username": payload.superset_admin_username,
+            "job_id": job.id,
             "correlation_id": request_id,
         }
     )
@@ -2002,6 +2111,7 @@ def provision_instance(
         port=port,
         redis_db=redis_db,
         actor_user_id=actor.user_id,
+        job_id=job.id,
         admin_username=payload.superset_admin_username,
         admin_password=payload.superset_admin_password,
         admin_provider=payload.superset_admin_provider,
