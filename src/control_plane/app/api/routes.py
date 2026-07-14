@@ -347,6 +347,12 @@ def _user_visible_tenant_ids(db: Session, user_id: int) -> set[int]:
     return {tenant_id for (tenant_id,) in rows}
 
 
+def _require_tenant_visible(db: Session, actor: Actor, tenant: Tenant) -> None:
+    visible_tenant_ids = _visible_tenant_ids(db, actor)
+    if visible_tenant_ids is not None and tenant.id not in visible_tenant_ids:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+
+
 def _require_user_visible_for_binding(db: Session, actor: Actor, user: User, action: str) -> None:
     if has_global_super_admin(db, actor.user_id):
         return
@@ -356,7 +362,7 @@ def _require_user_visible_for_binding(db: Session, actor: Actor, user: User, act
         return
     if not user_visible:
         return
-    raise HTTPException(status_code=403, detail=f"Actor cannot {action} this user")
+    raise HTTPException(status_code=404, detail="User not found")
 
 
 def _resolve_instance_owner(db: Session, actor: Actor, tenant: Tenant, owner_user_id: int | None) -> int:
@@ -442,6 +448,11 @@ def create_tenant(payload: TenantCreate, db: Session = Depends(get_db), actor: A
             raise HTTPException(status_code=403, detail="Only Super Admin can create root tenants")
     elif not db.get(Tenant, payload.parent_tenant_id):
         raise HTTPException(status_code=404, detail="Parent tenant not found")
+    elif (
+        (visible_tenant_ids := _visible_tenant_ids(db, actor)) is not None
+        and payload.parent_tenant_id not in visible_tenant_ids
+    ):
+        raise HTTPException(status_code=404, detail="Parent tenant not found")
     elif db.get(Tenant, payload.parent_tenant_id).status != Status.active:
         raise HTTPException(status_code=409, detail="Parent tenant is not active")
     elif not can_manage_tenant(db, actor.user_id, payload.parent_tenant_id, minimum_rank=ADMIN_RANK):
@@ -475,6 +486,7 @@ def delete_tenant(tenant_id: int, db: Session = Depends(get_db), actor: Actor = 
     tenant = db.get(Tenant, tenant_id)
     if not tenant:
         raise HTTPException(status_code=404, detail="Tenant not found")
+    _require_tenant_visible(db, actor, tenant)
     if not can_manage_tenant(db, actor.user_id, tenant.id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot delete this tenant")
     if tenant.status == Status.deleted:
@@ -521,6 +533,7 @@ def register_instance(payload: InstanceCreate, db: Session = Depends(get_db), ac
     tenant = db.get(Tenant, payload.tenant_id)
     if not tenant:
         raise HTTPException(status_code=404, detail="Tenant not found")
+    _require_tenant_visible(db, actor, tenant)
     if not can_manage_tenant(db, actor.user_id, tenant.id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot register instances for this tenant")
     instance_data = payload.model_dump()
@@ -800,8 +813,10 @@ def assign_role(payload: RoleAssignmentCreate, db: Session = Depends(get_db), ac
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     _require_user_visible_for_binding(db, actor, user, "assign roles to")
-    if not db.get(Tenant, payload.tenant_id):
+    tenant = db.get(Tenant, payload.tenant_id)
+    if not tenant:
         raise HTTPException(status_code=404, detail="Tenant not found")
+    _require_tenant_visible(db, actor, tenant)
     role = db.get(PlatformRole, payload.role_id)
     if not role:
         raise HTTPException(status_code=404, detail="Role not found")
@@ -863,6 +878,10 @@ def delete_role_assignment(assignment_id: int, db: Session = Depends(get_db), ac
     assignment = db.get(UserTenantRole, assignment_id)
     if not assignment:
         raise HTTPException(status_code=404, detail="Role assignment not found")
+    tenant = db.get(Tenant, assignment.tenant_id)
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+    _require_tenant_visible(db, actor, tenant)
     role = db.get(PlatformRole, assignment.role_id)
     if not role:
         raise HTTPException(status_code=404, detail="Role not found")
@@ -1503,6 +1522,7 @@ def launch_superset_access(
     tenant = db.get(Tenant, payload.tenant_id)
     if not tenant:
         raise HTTPException(status_code=404, detail="Tenant not found")
+    _require_tenant_visible(db, actor, tenant)
     if not can_manage_tenant(db, actor.user_id, tenant.id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot launch access for this tenant")
     if tenant.status != Status.active:
@@ -1869,6 +1889,7 @@ def prepare_local_superset_instance(payload: LocalProvisionPrepareRequest, db: S
     tenant = db.get(Tenant, payload.tenant_id)
     if not tenant:
         raise HTTPException(status_code=404, detail="Tenant not found")
+    _require_tenant_visible(db, actor, tenant)
     if not can_manage_tenant(db, actor.user_id, tenant.id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot prepare instances for this tenant")
 
@@ -2179,6 +2200,7 @@ def provision_instance(
     tenant = db.query(Tenant).filter(Tenant.id == payload.tenant_id).first()
     if not tenant:
         raise HTTPException(status_code=404, detail="Tenant not found")
+    _require_tenant_visible(db, actor, tenant)
 
     if not can_manage_tenant(db, actor.user_id, tenant.id, minimum_rank=ADMIN_RANK):
         raise HTTPException(status_code=403, detail="Actor cannot provision instances for this tenant")

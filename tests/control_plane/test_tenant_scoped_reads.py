@@ -217,7 +217,7 @@ def test_write_routes_reject_cross_tenant_user_binding():
             headers=headers,
             json={"user_id": ids["sibling_user"], "tenant_id": ids["child"], "role_id": ids["user_role"]},
         )
-        assert response.status_code == 403
+        assert response.status_code == 404
 
         allowed = client.post(
             "/api/v1/role-assignments",
@@ -225,6 +225,26 @@ def test_write_routes_reject_cross_tenant_user_binding():
             json={"user_id": ids["child_user"], "tenant_id": ids["child"], "role_id": ids["user_role"]},
         )
         assert allowed.status_code == 409
+
+        hidden_tenant = client.delete(
+            "/api/v1/tenants/" + str(ids["sibling"]),
+            headers=headers,
+        )
+        assert hidden_tenant.status_code == 404
+
+        hidden_parent = client.post(
+            "/api/v1/tenants",
+            headers=headers,
+            json={"name": "Hidden Child", "slug": "hidden-child", "parent_tenant_id": ids["sibling"]},
+        )
+        assert hidden_parent.status_code == 404
+
+        hidden_instance = client.post(
+            "/api/v1/instances",
+            headers=headers,
+            json={"tenant_id": ids["sibling"], "url": "http://hidden.example"},
+        )
+        assert hidden_instance.status_code == 404
     finally:
         teardown_client(db)
 
@@ -243,6 +263,6 @@ def test_issue_credentials_rejects_cross_tenant_user_binding_before_superset_log
                 "superset_admin_password": "admin",
             },
         )
-        assert response.status_code == 403
+        assert response.status_code == 404
     finally:
         teardown_client(db)
