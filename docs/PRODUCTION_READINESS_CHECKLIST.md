@@ -47,7 +47,7 @@ safe enough to expose beyond a local machine.
 - [ ] Add CSRF protection for browser-based write operations.
 - [~] Separate human admin auth from service-to-service auth; human and service key rings/audiences are distinct, while the external Superset caller still needs migration from its API-key header.
 - [~] Accept audience-bound signed service tokens carrying a tenant claim on the service-only context route; OAuth client-credential issuance and external caller migration remain pending.
-- [~] Reject the default `dev-control-plane-key` in production control-plane settings and tenant secret env files; human/service API keys are separate, production human routes reject the API-key shim, and service-only routes accept a separate audience-bound bearer token.
+- [~] Reject the default `dev-control-plane-key` in production control-plane settings and tenant secret env files; human/service API keys are separate, production human routes reject the API-key shim, and service-only routes reject the legacy API-key shim and require a separate audience-bound bearer token.
 - [~] Add explicit role-policy checks for each route, not only broad tenant-manage checks; sync-user now requires an exact control-plane user/tenant/role assignment, while the full route policy matrix remains pending.
 - [ ] Add authorization tests for super admin, tenant admin, manager, user, and unauthorized actors.
 - [ ] Bind Superset login to an allowed tenant claim and reject tenant/instance mismatches.

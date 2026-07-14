@@ -106,6 +106,12 @@ def test_signed_service_token_is_audience_and_tenant_bound(monkeypatch):
             headers={"X-Control-Plane-Service-Token": f"Bearer {token}"},
         )
         assert denied.status_code == 404
+        legacy = client.get(
+            "/api/v1/superset/security-context/tenant-a",
+            headers={"X-Control-Plane-Service-API-Key": "production-service-api-key"},
+        )
+        assert legacy.status_code == 401
+        assert "bearer" in legacy.json()["detail"].lower()
     finally:
         db.close()
         app.dependency_overrides.clear()

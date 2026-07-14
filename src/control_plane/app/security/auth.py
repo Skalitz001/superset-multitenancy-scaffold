@@ -73,6 +73,12 @@ def require_service_api_key(
             record_auth_failure("missing_service_tenant_claim")
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Service token tenant claim is required")
         return ServiceIdentity(subject=claims["sub"], tenant_slug=tenant_slug)
+    if settings.app_env.lower() in {"prod", "production"}:
+        record_auth_failure("legacy_service_api_key_disabled")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Service bearer token is required",
+        )
     configured_key = settings.control_plane_service_api_key
     if not configured_key and settings.app_env.lower() not in {"prod", "production"}:
         configured_key = settings.control_plane_api_key
