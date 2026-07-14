@@ -71,6 +71,32 @@ class DockerProvisioner:
             raise ValueError("Unsafe tenant resource slug for secret env file")
         return secret_dir / f"{resource_slug}.env"
 
+    def _validate_production_secret_env_file(self, secret_env_file: Path) -> None:
+        values: dict[str, str] = {}
+        for raw_line in secret_env_file.read_text().splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[7:].lstrip()
+            name, separator, value = line.partition("=")
+            if separator and name.strip():
+                values[name.strip()] = value.strip().strip("\"")
+        required = {
+            "SUPERSET_SECRET_KEY",
+            "SUPERSET_GUEST_TOKEN_JWT_SECRET",
+            "SUPERSET_METADATA_DATABASE_URI",
+            "CONTROL_PLANE_API_KEY",
+            "SUPERSET_ADMIN_PASSWORD",
+        }
+        missing = sorted(name for name in required if not values.get(name))
+        if missing:
+            raise RuntimeError("Production tenant secret env file is missing required values: " + ", ".join(missing))
+        if values["CONTROL_PLANE_API_KEY"] in {"dev-control-plane-key", "changeme"}:
+            raise RuntimeError("Production tenant secret env file must not use a development control-plane API key")
+        if values["CONTROL_PLANE_API_KEY"] != self.settings.control_plane_api_key:
+            raise RuntimeError("Production tenant control-plane API key does not match the control-plane configuration")
+
     def _run_compose(self, tenant_slug: str, compose_args: list[str], error_context: str) -> None:
         tenant_dir, compose_file = self._tenant_dir_and_compose_file(tenant_slug)
         if not compose_file.exists():
@@ -185,6 +211,7 @@ class DockerProvisioner:
                 pass
             else:
                 raise RuntimeError("Production tenant secret env file must be outside the generated tenant directory")
+            self._validate_production_secret_env_file(secret_env_file)
             if not admin_password:
                 raise RuntimeError("Production provisioning requires an explicit Superset admin password")
         log.info(f"Provisioning tenant '{tenant_slug}' as resource '{resource_slug}' on port {port}, redis db {redis_db}")

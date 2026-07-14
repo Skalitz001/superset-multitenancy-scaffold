@@ -211,7 +211,7 @@ def test_production_provisioning_keeps_secrets_in_external_env_file(mock_run, mo
         "SUPERSET_SECRET_KEY": "external-superset-secret-0001",
         "SUPERSET_GUEST_TOKEN_JWT_SECRET": "external-guest-secret-0001",
         "SUPERSET_METADATA_DATABASE_URI": "postgresql+psycopg2://tenant:external-db-password@db:5432/superset_tenant_prod",
-        "CONTROL_PLANE_API_KEY": "external-control-plane-key-0001",
+        "CONTROL_PLANE_API_KEY": "production-control-plane-key",
         "SUPERSET_ADMIN_PASSWORD": "provided-admin-password",
     }
     (secret_dir / "tenant-prod.env").write_text(
@@ -519,3 +519,18 @@ def test_rendered_superset_config_enables_production_security(monkeypatch, tmp_p
     assert module.SUPERSET_LOAD_EXAMPLES is False
     assert module.FLASK_DEBUG is False
     assert module.TALISMAN_CONFIG["content_security_policy"]["frame-ancestors"] == ["'self'", "https://control.example"]
+
+def test_production_secret_env_file_rejects_development_control_plane_key(tmp_path):
+    secret_file = tmp_path / "tenant.env"
+    secret_file.write_text("\n".join([
+        "SUPERSET_SECRET_KEY=secret",
+        "SUPERSET_GUEST_TOKEN_JWT_SECRET=guest",
+        "SUPERSET_METADATA_DATABASE_URI=postgresql://metadata",
+        "CONTROL_PLANE_API_KEY=dev-control-plane-key",
+        "SUPERSET_ADMIN_PASSWORD=admin-password",
+    ]) + "\n")
+    provisioner = DockerProvisioner()
+    provisioner.settings = mock.Mock(control_plane_api_key="production-control-plane-key")
+
+    with pytest.raises(RuntimeError, match="development control-plane API key"):
+        provisioner._validate_production_secret_env_file(secret_file)
