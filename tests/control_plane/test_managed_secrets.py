@@ -196,3 +196,39 @@ def test_bulk_reencrypt_local_secrets_fails_closed_for_vault(monkeypatch):
     monkeypatch.setattr(secret_service, "get_settings", _vault_settings)
     with pytest.raises(ValueError, match="SECRET_BACKEND=local"):
         secret_service.bulk_reencrypt_local_secrets(None)
+
+
+def test_pending_provisioning_secret_round_trip_is_encrypted_and_scoped(monkeypatch):
+    settings = SimpleNamespace(
+        secret_backend="local",
+        secret_encryption_key="pending-development-key",
+        secret_encryption_key_version=1,
+        secret_encryption_previous_keys="",
+    )
+    monkeypatch.setattr(secret_service, "get_settings", lambda: settings)
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(bind=engine)
+    session = sessionmaker(bind=engine)()
+    tenant = Tenant(name="Pending", slug="pending")
+    actor = User(email="pending@example.local", display_name="Pending")
+    session.add_all([tenant, actor])
+    session.commit()
+
+    secret = secret_service.store_provisioning_admin_secret(
+        session,
+        job_id=77,
+        tenant_id=tenant.id,
+        username="admin",
+        password="pending-admin-password",
+        provider="db",
+        actor_user_id=actor.id,
+    )
+    assert "pending-admin-password" not in secret.ciphertext
+    loaded = secret_service.load_provisioning_admin_secret(session, secret_id=secret.id, job_id=77)
+    assert loaded.password == "pending-admin-password"
+    with pytest.raises(ValueError, match="scoped"):
+        secret_service.load_provisioning_admin_secret(session, secret_id=secret.id, job_id=78)
+
+    secret_service.delete_provisioning_admin_secret(session, secret_id=secret.id, job_id=77)
+    assert session.query(Secret).filter(Secret.target_type == "provisioning_job").count() == 0
+    session.close()

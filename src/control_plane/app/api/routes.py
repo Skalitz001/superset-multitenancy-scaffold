@@ -61,7 +61,7 @@ from src.control_plane.app.security.hierarchy import ADMIN_RANK, can_assign_role
 from src.control_plane.app.security.redaction import redact_sensitive_text
 from src.control_plane.app.services.audit import record_audit_event
 from src.control_plane.app.services.instance_lifecycle import allowed_instance_transitions
-from src.control_plane.app.services.secrets import bulk_reencrypt_local_secrets, delete_secret_reference, load_superset_admin_secret, store_superset_admin_secret, store_superset_user_secret
+from src.control_plane.app.services.secrets import bulk_reencrypt_local_secrets, delete_provisioning_admin_secret, delete_secret_reference, load_provisioning_admin_secret, load_superset_admin_secret, store_provisioning_admin_secret, store_superset_admin_secret, store_superset_user_secret
 from src.control_plane.app.services.superset_permission_sync import copy_superset_role_permissions_local
 from src.control_plane.app.services.superset_sync import BASE_ROLE_BY_PLATFORM_ROLE, revoke_superset_user_access, sync_control_plane_user_to_superset, tenant_role_name, username_from_email
 
@@ -2139,8 +2139,8 @@ PROVISIONING_OUTBOX_BATCH_SIZE = 10
 
 
 def _provisioning_outbox_task_kwargs(payload: dict) -> dict:
-    if payload.get("admin_password_supplied"):
-        raise ValueError("Provisioning requests with explicit admin passwords require manual retry")
+    if payload.get("admin_password_supplied") and not payload.get("admin_secret_id"):
+        raise ValueError("Provisioning outbox payload has no encrypted admin secret reference")
     required = ("instance_id", "job_id", "tenant_slug", "instance_slug", "port", "redis_db", "tenant_id", "actor_user_id")
     if any(key not in payload for key in required):
         raise ValueError("Provisioning outbox payload is incomplete")
@@ -2152,6 +2152,7 @@ def _provisioning_outbox_task_kwargs(payload: dict) -> dict:
         "redis_db": int(payload["redis_db"]),
         "actor_user_id": int(payload["actor_user_id"]),
         "job_id": int(payload["job_id"]),
+        "admin_secret_id": int(payload["admin_secret_id"]) if payload.get("admin_secret_id") else None,
         "admin_username": str(payload.get("admin_username") or "admin"),
         "admin_password": None,
         "admin_provider": str(payload.get("admin_provider") or "db"),
@@ -2160,7 +2161,7 @@ def _provisioning_outbox_task_kwargs(payload: dict) -> dict:
 
 
 def dispatch_pending_provisioning_outbox_events(db: Session, *, now=None, limit: int = PROVISIONING_OUTBOX_BATCH_SIZE) -> int:
-    """Replay durable, password-free provisioning events from the database outbox."""
+    """Replay durable provisioning events without putting plaintext credentials in the outbox."""
     now = now or utc_now()
     limit = max(1, min(limit, 100))
     stale_before = now - timedelta(seconds=PROVISIONING_OUTBOX_LEASE_SECONDS)
@@ -2212,6 +2213,7 @@ def _async_provision_task(
     redis_db: int,
     actor_user_id: int,
     job_id: int | None = None,
+    admin_secret_id: int | None = None,
     admin_username: str = "admin",
     admin_password: str | None = None,
     admin_provider: str = "db",
@@ -2224,6 +2226,15 @@ def _async_provision_task(
     provisioner: DockerProvisioner | None = None
     db = SessionLocal()
     try:
+        if admin_secret_id is not None:
+            pending_admin_secret = load_provisioning_admin_secret(
+                db,
+                secret_id=admin_secret_id,
+                job_id=job_id,
+            )
+            admin_username = pending_admin_secret.username
+            admin_password = pending_admin_secret.password
+            admin_provider = pending_admin_secret.provider
         if _job_cancel_requested(db, job_id):
             provisioning_status = "cancelled"
             _mark_provisioning_cancelled(db, instance_id, job_id)
@@ -2344,6 +2355,11 @@ def _async_provision_task(
         except Exception:
             pass
     finally:
+        if admin_secret_id is not None and job_id is not None:
+            try:
+                delete_provisioning_admin_secret(db, secret_id=admin_secret_id, job_id=job_id)
+            except Exception:
+                log.exception("provisioning_pending_secret_cleanup_failed", extra={"job_id": job_id})
         duration_seconds = time.monotonic() - started_at
         metrics_registry.observe_provisioning_duration(
             status=provisioning_status,
@@ -2469,6 +2485,20 @@ def provision_instance(
     )
     db.add(job)
     db.flush()
+    pending_admin_secret = None
+    pending_admin_secret_reference = None
+    if payload.superset_admin_password:
+        pending_admin_secret = store_provisioning_admin_secret(
+            db,
+            job_id=job.id,
+            tenant_id=tenant.id,
+            username=payload.superset_admin_username,
+            password=payload.superset_admin_password,
+            provider=payload.superset_admin_provider,
+            actor_user_id=actor.user_id,
+            commit=False,
+        )
+        pending_admin_secret_reference = pending_admin_secret.ciphertext
     request_id = get_request_id()
     outbox_event = OutboxEvent(
         event_type="instance.provision_requested",
@@ -2488,6 +2518,7 @@ def provision_instance(
                 "redis_db": redis_db,
                 "admin_username": payload.superset_admin_username,
                 "admin_provider": payload.superset_admin_provider,
+                "admin_secret_id": pending_admin_secret.id if pending_admin_secret else None,
                 "admin_password_supplied": bool(payload.superset_admin_password),
                 "request_id": request_id,
             },
@@ -2520,6 +2551,11 @@ def provision_instance(
         db.commit()
     except IntegrityError as exc:
         db.rollback()
+        if pending_admin_secret_reference:
+            try:
+                delete_secret_reference(pending_admin_secret_reference)
+            except Exception:
+                log.exception("provisioning_pending_secret_cleanup_failed")
         if idempotency_key:
             prior_request = db.query(ProvisioningIdempotencyKey).filter(
                 ProvisioningIdempotencyKey.actor_user_id == actor.user_id,
@@ -2542,7 +2578,7 @@ def provision_instance(
         "actor_user_id": actor.user_id,
         "job_id": job.id,
         "admin_username": payload.superset_admin_username,
-        "admin_password": payload.superset_admin_password,
+        "admin_secret_id": pending_admin_secret.id if pending_admin_secret else None,
         "admin_provider": payload.superset_admin_provider,
         "request_id": request_id,
     }

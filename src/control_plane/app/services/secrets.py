@@ -281,6 +281,74 @@ def store_superset_admin_secret(
     return secret
 
 
+def store_provisioning_admin_secret(
+    db: Session,
+    *,
+    job_id: int,
+    tenant_id: int,
+    username: str,
+    password: str,
+    provider: str,
+    actor_user_id: int,
+    commit: bool = True,
+) -> Secret:
+    target_type = "provisioning_job"
+    target_id = str(job_id)
+    name = "provisioning_admin_credentials"
+    key_version = _next_secret_version(db, target_type=target_type, target_id=target_id, name=name)
+    storage_ref = _store_secret_payload(
+        identity=f"{target_type}:{target_id}:{name}:{key_version}",
+        local_value=f"{username}\n{provider}\n{password}",
+        values={"username": username, "provider": provider, "password": password},
+    )
+    secret = Secret(
+        tenant_id=tenant_id,
+        target_type=target_type,
+        target_id=target_id,
+        name=name,
+        key_version=key_version,
+        ciphertext=storage_ref,
+        created_by=actor_user_id,
+        rotated_at=datetime.now(UTC),
+    )
+    try:
+        db.add(secret)
+        if commit:
+            db.commit()
+            db.refresh(secret)
+        else:
+            db.flush()
+    except Exception:
+        db.rollback()
+        delete_secret_reference(storage_ref)
+        raise
+    return secret
+
+
+def load_provisioning_admin_secret(db: Session, *, secret_id: int, job_id: int) -> SupersetAdminSecret:
+    secret = db.get(Secret, secret_id)
+    if not secret or secret.target_type != "provisioning_job" or secret.target_id != str(job_id):
+        raise ValueError("Provisioning admin secret is not scoped to this job")
+    values = _load_secret_payload(secret)
+    return SupersetAdminSecret(
+        username=values["username"],
+        password=values["password"],
+        provider=values["provider"],
+    )
+
+
+def delete_provisioning_admin_secret(db: Session, *, secret_id: int, job_id: int) -> None:
+    secret = db.get(Secret, secret_id)
+    if not secret:
+        return
+    if secret.target_type != "provisioning_job" or secret.target_id != str(job_id):
+        raise ValueError("Provisioning admin secret is not scoped to this job")
+    reference = secret.ciphertext
+    db.delete(secret)
+    db.commit()
+    delete_secret_reference(reference)
+
+
 def load_superset_admin_secret(
     db: Session,
     *,

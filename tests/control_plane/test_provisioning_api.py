@@ -129,6 +129,7 @@ def test_provision_instance_success(mock_store_secret, mock_docker_provisioner_c
         assert outbox_payload["admin_password_supplied"] is True
         assert outbox_payload["job_id"] == job.id
         assert "provided-admin-pw" not in outbox_event.payload_json
+        assert db.query(Secret).filter(Secret.target_type == "provisioning_job").count() == 0
 
 
         job_response = client.get(
