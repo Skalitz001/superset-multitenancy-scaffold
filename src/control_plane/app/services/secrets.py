@@ -226,6 +226,7 @@ def store_superset_admin_secret(
     password: str,
     provider: str,
     actor_user_id: int,
+    commit: bool = True,
 ) -> Secret:
     target_type = "superset_instance"
     target_id = str(instance.id)
@@ -249,8 +250,11 @@ def store_superset_admin_secret(
     )
     try:
         db.add(secret)
-        db.commit()
-        db.refresh(secret)
+        if commit:
+            db.commit()
+            db.refresh(secret)
+        else:
+            db.flush()
     except Exception:
         db.rollback()
         delete_secret_reference(storage_ref)
@@ -328,6 +332,7 @@ def store_superset_user_secret(
     password: str,
     provider: str,
     actor_user_id: int,
+    commit: bool = True,
 ) -> Secret:
     target_type = "superset_instance_user"
     target_id = f"{instance.id}:{user_id}:{username}"
@@ -351,8 +356,11 @@ def store_superset_user_secret(
     )
     try:
         db.add(secret)
-        db.commit()
-        db.refresh(secret)
+        if commit:
+            db.commit()
+            db.refresh(secret)
+        else:
+            db.flush()
     except Exception:
         db.rollback()
         delete_secret_reference(storage_ref)

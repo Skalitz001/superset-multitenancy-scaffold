@@ -500,7 +500,7 @@ def delete_tenant(tenant_id: int, db: Session = Depends(get_db), actor: Actor = 
     original_slug = tenant.slug
     tenant.slug = _released_deleted_tenant_slug(db, tenant)
     tenant.status = Status.deleted
-    db.commit()
+    db.flush()
     db.refresh(tenant)
     record_audit_event(
         db,
@@ -510,7 +510,9 @@ def delete_tenant(tenant_id: int, db: Session = Depends(get_db), actor: Actor = 
         actor_user_id=actor.user_id,
         tenant_id=tenant.id,
         payload={"slug": original_slug, "released_slug": tenant.slug, "removed_role_assignments": removed_assignments},
+        commit=False,
     )
+    db.commit()
     return tenant
 
 
@@ -642,7 +644,7 @@ def activate_instance_if_healthy(instance_id: int, db: Session = Depends(get_db)
     except SupersetClientError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     instance.status = Status.active
-    db.commit()
+    db.flush()
     db.refresh(instance)
     record_audit_event(
         db,
@@ -652,7 +654,9 @@ def activate_instance_if_healthy(instance_id: int, db: Session = Depends(get_db)
         actor_user_id=actor.user_id,
         tenant_id=instance.tenant_id,
         payload={"url": instance.url},
+        commit=False,
     )
+    db.commit()
     return instance
 
 
@@ -1046,16 +1050,29 @@ def create_superset_admin_secret(
         password=payload.password,
         provider=payload.provider,
         actor_user_id=actor.user_id,
+        commit=False,
     )
-    record_audit_event(
-        db,
-        action="secret.created",
-        target_type="secret",
-        target_id=secret.id,
-        actor_user_id=actor.user_id,
-        tenant_id=instance.tenant_id,
-        payload={"name": secret.name, "target_type": secret.target_type, "target_id": secret.target_id},
-    )
+    secret_reference = secret.ciphertext
+    secret_id = secret.id
+    try:
+        record_audit_event(
+            db,
+            action="secret.created",
+            target_type="secret",
+            target_id=secret.id,
+            actor_user_id=actor.user_id,
+            tenant_id=instance.tenant_id,
+            payload={"name": secret.name, "target_type": secret.target_type, "target_id": secret.target_id},
+            commit=False,
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        try:
+            delete_secret_reference(secret_reference)
+        except Exception:
+            log.exception("secret_reference_cleanup_failed", extra={"secret_id": secret_id})
+        raise
     return secret
 
 
@@ -2449,7 +2466,7 @@ def _mark_provisioning_cancelled(db: Session, instance_id: int, job_id: int | No
     )
 
 
-def reconcile_provisioning_jobs(db: Session, now=None) -> int:
+def reconcile_provisioning_jobs(db: Session, now=None, *, commit: bool = True) -> int:
     now = now or utc_now()
     jobs = (
         db.query(ProvisioningJob)
@@ -2474,7 +2491,10 @@ def reconcile_provisioning_jobs(db: Session, now=None) -> int:
         instance = db.get(SupersetInstance, job.instance_id)
         if instance and instance.status == Status.provisioning:
             instance.status = Status.suspended
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     return len(jobs)
 
 
@@ -2510,7 +2530,7 @@ def cancel_provisioning_job(
         job.status = "cancel_requested"
         job.current_step = "cancellation_requested"
         job.last_error = "Cancellation requested by operator"
-    db.commit()
+    db.flush()
     record_audit_event(
         db,
         action="instance.provisioning_cancel_requested",
@@ -2519,7 +2539,9 @@ def cancel_provisioning_job(
         actor_user_id=actor.user_id,
         tenant_id=instance.tenant_id,
         payload={"job_id": job.id, "status": job.status},
+        commit=False,
     )
+    db.commit()
     db.refresh(job)
     return _provisioning_job_payload(job)
 
@@ -2530,7 +2552,7 @@ def reconcile_provisioning_jobs_endpoint(
     actor: Actor = Depends(get_current_actor),
 ):
     _require_global_super_admin(db, actor)
-    reconciled = reconcile_provisioning_jobs(db)
+    reconciled = reconcile_provisioning_jobs(db, commit=False)
     record_audit_event(
         db,
         action="provisioning_jobs.reconciled",
@@ -2538,5 +2560,7 @@ def reconcile_provisioning_jobs_endpoint(
         target_id="expired-leases",
         actor_user_id=actor.user_id,
         payload={"reconciled": reconciled},
+        commit=False,
     )
+    db.commit()
     return {"reconciled": reconciled}

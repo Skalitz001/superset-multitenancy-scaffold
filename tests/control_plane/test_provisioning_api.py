@@ -1832,3 +1832,128 @@ def test_simple_mutations_roll_back_when_audit_insert_fails(mock_record_audit):
     finally:
         app.dependency_overrides.clear()
         db.close()
+
+
+@mock.patch("src.control_plane.app.api.routes.record_audit_event", side_effect=RuntimeError("audit unavailable"))
+def test_tenant_delete_rolls_back_when_audit_insert_fails(mock_record_audit):
+    client, db, actor_id, tenant_id = build_client()
+    try:
+        with pytest.raises(RuntimeError, match="audit unavailable"):
+            client.delete(f"/api/v1/tenants/{tenant_id}", headers=auth_headers(actor_id))
+        db.rollback()
+        tenant = db.get(Tenant, tenant_id)
+        assert tenant.status == Status.active
+        assert tenant.slug == "tenant-a"
+        assert db.query(UserTenantRole).filter_by(tenant_id=tenant_id).count() == 1
+        assert mock_record_audit.call_args.kwargs["commit"] is False
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
+
+
+@mock.patch("src.control_plane.app.api.routes.record_audit_event", side_effect=RuntimeError("audit unavailable"))
+@mock.patch("src.control_plane.app.api.routes.SupersetClient")
+def test_instance_activation_rolls_back_when_audit_insert_fails(mock_superset_client_class, mock_record_audit):
+    client, db, actor_id, tenant_id = build_client()
+    try:
+        instance = SupersetInstance(tenant_id=tenant_id, url="http://activation.example", status=Status.suspended)
+        db.add(instance)
+        db.commit()
+        mock_superset_client_class.return_value.health.return_value = {"status": "ok"}
+
+        with pytest.raises(RuntimeError, match="audit unavailable"):
+            client.post(
+                f"/api/v1/instances/{instance.id}/activate-if-healthy",
+                headers=auth_headers(actor_id),
+            )
+        db.rollback()
+        db.refresh(instance)
+        assert instance.status == Status.suspended
+        assert mock_record_audit.call_args.kwargs["commit"] is False
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
+
+
+@mock.patch("src.control_plane.app.api.routes.record_audit_event", side_effect=RuntimeError("audit unavailable"))
+def test_provisioning_cancellation_rolls_back_when_audit_insert_fails(mock_record_audit):
+    client, db, actor_id, tenant_id = build_client()
+    try:
+        instance = SupersetInstance(tenant_id=tenant_id, url="http://cancel.example", status=Status.provisioning)
+        db.add(instance)
+        db.flush()
+        job = ProvisioningJob(instance_id=instance.id, tenant_id=tenant_id, actor_user_id=actor_id)
+        db.add(job)
+        db.commit()
+
+        with pytest.raises(RuntimeError, match="audit unavailable"):
+            client.post(
+                f"/api/v1/instances/{instance.id}/provisioning-job/cancel",
+                headers=auth_headers(actor_id),
+            )
+        db.rollback()
+        db.refresh(instance)
+        db.refresh(job)
+        assert instance.status == Status.provisioning
+        assert job.status == "queued"
+        assert mock_record_audit.call_args.kwargs["commit"] is False
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
+
+
+@mock.patch("src.control_plane.app.api.routes.record_audit_event", side_effect=RuntimeError("audit unavailable"))
+def test_provisioning_reconciliation_rolls_back_when_audit_insert_fails(mock_record_audit):
+    client, db, actor_id, tenant_id = build_client()
+    try:
+        instance = SupersetInstance(tenant_id=tenant_id, url="http://reconcile.example", status=Status.provisioning)
+        db.add(instance)
+        db.flush()
+        job = ProvisioningJob(
+            instance_id=instance.id,
+            tenant_id=tenant_id,
+            actor_user_id=actor_id,
+            status="running",
+            current_step="health_check",
+            attempt_count=1,
+            lease_expires_at=routes.utc_now() - timedelta(minutes=1),
+        )
+        db.add(job)
+        db.commit()
+
+        with pytest.raises(RuntimeError, match="audit unavailable"):
+            client.post("/api/v1/provisioning/jobs/reconcile", headers=auth_headers(actor_id))
+        db.rollback()
+        db.refresh(instance)
+        db.refresh(job)
+        assert instance.status == Status.provisioning
+        assert job.status == "running"
+        assert job.current_step == "health_check"
+        assert mock_record_audit.call_args.kwargs["commit"] is False
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
+
+
+@mock.patch("src.control_plane.app.api.routes.record_audit_event", side_effect=RuntimeError("audit unavailable"))
+@mock.patch("src.control_plane.app.api.routes.SupersetClient")
+def test_admin_secret_creation_rolls_back_when_audit_insert_fails(mock_superset_client_class, mock_record_audit):
+    client, db, actor_id, tenant_id = build_client()
+    try:
+        instance = SupersetInstance(tenant_id=tenant_id, url="http://secret.example", status=Status.active)
+        db.add(instance)
+        db.commit()
+        mock_superset_client_class.return_value.login.return_value = "token"
+
+        with pytest.raises(RuntimeError, match="audit unavailable"):
+            client.post(
+                "/api/v1/secrets/superset-admin",
+                headers=auth_headers(actor_id),
+                json={"instance_id": instance.id, "username": "admin", "password": "admin-password", "provider": "db"},
+            )
+        db.rollback()
+        assert db.query(Secret).count() == 0
+        assert mock_record_audit.call_args.kwargs["commit"] is False
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
