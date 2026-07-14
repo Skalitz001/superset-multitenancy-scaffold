@@ -39,7 +39,7 @@ variables, image layers, and generated tenant directories are not secret stores.
 | `LOG_LEVEL` | No | Application log level. | Prefer `INFO`; use structured stdout collection. |
 | `LOG_DIR` | No | Local file log directory. | Prefer stdout in containers; file logs are local-dev only. |
 | `TRUSTED_PROXY_CIDRS` | No | CIDR networks whose direct peers may supply forwarded client addresses. | Required in production; keep limited to the reverse-proxy network. |
-| `ALLOWED_DATA_SOURCE_HOSTS` | No | Comma-separated host allowlist for Superset data-source creation. | Set explicitly for production data-source egress policy. |
+| `ALLOWED_DATA_SOURCE_HOSTS` | No | Comma-separated host allowlist for Superset data-source creation. | Set explicitly for production data-source egress policy; startup rejects missing values and DNS resolution fails closed before Superset receives the URI. |
 | `ALLOWED_SUPERSET_HOSTS` | No | Exact hosts or leading-wildcard suffixes allowed for outbound Superset calls. | Required in production, for example `*.superset.example.com`. |
 | `ALLOWED_PRIVATE_SUPERSET_HOSTS` | No | Allowed-host patterns that may resolve to private or loopback addresses. | Keep empty unless private internal Superset routing is intentional and protected by egress policy. |
 | `ALLOWED_SUPERSET_PORTS` | No | Comma-separated destination ports for Superset calls. | Defaults to `443`; list every intentionally exposed production port. |

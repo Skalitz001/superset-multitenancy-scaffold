@@ -243,6 +243,7 @@ def test_production_provisioning_keeps_secrets_in_external_env_file(mock_run, mo
     monkeypatch.setenv("TENANT_SUPERSET_VERSION", "3.1.0")
     monkeypatch.setenv("BASE_SUPERSET_AUTO_START", "false")
     monkeypatch.setenv("ALLOWED_SUPERSET_HOSTS", "*.superset.example.com")
+    monkeypatch.setenv("ALLOWED_DATA_SOURCE_HOSTS", "warehouse.example.com")
     monkeypatch.setenv("TRUSTED_PROXY_CIDRS", "10.0.0.0/8")
     monkeypatch.setenv("TENANT_SECRET_ENV_DIR", str(secret_dir))
     get_settings.cache_clear()

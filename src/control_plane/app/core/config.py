@@ -134,6 +134,8 @@ class Settings(BaseSettings):
             failures.append("TENANT_SUPERSET_IMAGE must use an immutable sha256 digest in production")
         if not self.tenant_superset_version.strip():
             failures.append("TENANT_SUPERSET_VERSION must identify the deployed Superset application version")
+        if not self.allowed_data_source_hosts.strip():
+            failures.append("ALLOWED_DATA_SOURCE_HOSTS must define production data-source destinations")
         if not self.allowed_superset_hosts.strip():
             failures.append("ALLOWED_SUPERSET_HOSTS must define production Superset destinations")
         if not self.trusted_proxy_cidrs.strip():

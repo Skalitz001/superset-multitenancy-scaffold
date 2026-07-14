@@ -1,8 +1,9 @@
 import hashlib
 import json
-import re
 import logging
+import re
 import secrets as secret_gen
+import socket
 import time
 from datetime import UTC, datetime, timedelta
 from ipaddress import ip_address
@@ -102,7 +103,24 @@ BLOCKED_DATA_SOURCE_HOSTS = {
 BLOCKED_DATA_SOURCE_IPS = {
     "169.254.169.254",
     "100.100.100.200",
+    "fd00:ec2::254",
 }
+
+
+def _resolve_data_source_addresses(host: str, port: int) -> set:
+    try:
+        records = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise HTTPException(status_code=422, detail="Data source host could not be resolved") from exc
+
+    addresses = set()
+    for record in records:
+        sockaddr = record[4]
+        if sockaddr:
+            addresses.add(ip_address(sockaddr[0]))
+    if not addresses:
+        raise HTTPException(status_code=422, detail="Data source host did not resolve to an address")
+    return addresses
 
 
 def _provisioning_request_hash(payload: InstanceProvisionRequest) -> str:
@@ -340,6 +358,21 @@ def _validate_data_source_uri(sqlalchemy_uri: str) -> None:
         raise HTTPException(status_code=422, detail="Data source host targets an internal control-plane service")
     if allowed_hosts and normalized_host not in allowed_hosts:
         raise HTTPException(status_code=422, detail="Data source host is not in the allowlist")
+    settings = get_settings()
+    if settings.app_env.lower() in {"prod", "production"}:
+        if not allowed_hosts:
+            raise HTTPException(status_code=422, detail="Production data-source host allowlist is not configured")
+        try:
+            destination_port = parsed.port or 0
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Data source URI has an invalid port") from exc
+        for address in _resolve_data_source_addresses(normalized_host, destination_port):
+            if str(address) in BLOCKED_DATA_SOURCE_IPS:
+                raise HTTPException(status_code=422, detail="Data source host resolved to a metadata service address")
+            if address.is_link_local or address.is_unspecified or address.is_multicast or address.is_reserved:
+                raise HTTPException(status_code=422, detail="Data source host resolved to a forbidden address")
+            if (address.is_loopback or address.is_private) and normalized_host not in allowed_hosts:
+                raise HTTPException(status_code=422, detail="Data source host resolved to an unapproved private address")
 
 
 def _user_visible_tenant_ids(db: Session, user_id: int) -> set[int]:

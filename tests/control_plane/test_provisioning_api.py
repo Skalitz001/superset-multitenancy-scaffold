@@ -1,5 +1,6 @@
-from datetime import timedelta
 import json
+import socket
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest import mock
 import pytest
@@ -1119,6 +1120,55 @@ def test_create_superset_database_allows_internal_host_when_explicitly_allowlist
 
     assert response.status_code == 201
     superset_client.create_database.assert_called_once()
+
+
+def test_production_data_source_rejects_metadata_dns_resolution(monkeypatch):
+    settings = SimpleNamespace(
+        app_env="production",
+        allowed_data_source_hosts="warehouse.example.com",
+        blocked_data_source_hosts="",
+        database_url="postgresql+psycopg://control:secret@control-plane-db:5432/control",
+    )
+    monkeypatch.setattr(routes, "get_settings", lambda: settings)
+    monkeypatch.setattr(
+        routes.socket,
+        "getaddrinfo",
+        mock.Mock(return_value=[(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("169.254.169.254", 0))]),
+    )
+
+    with pytest.raises(HTTPException, match="metadata service"):
+        routes._validate_data_source_uri("postgresql+psycopg://user:pass@warehouse.example.com:5432/app")
+
+
+def test_production_data_source_fails_closed_when_dns_resolution_fails(monkeypatch):
+    settings = SimpleNamespace(
+        app_env="production",
+        allowed_data_source_hosts="warehouse.example.com",
+        blocked_data_source_hosts="",
+        database_url="postgresql+psycopg://control:secret@control-plane-db:5432/control",
+    )
+    monkeypatch.setattr(routes, "get_settings", lambda: settings)
+    monkeypatch.setattr(routes.socket, "getaddrinfo", mock.Mock(side_effect=socket.gaierror("resolver unavailable")))
+
+    with pytest.raises(HTTPException, match="could not be resolved"):
+        routes._validate_data_source_uri("postgresql+psycopg://user:pass@warehouse.example.com:5432/app")
+
+
+def test_production_data_source_allows_explicitly_allowlisted_private_resolution(monkeypatch):
+    settings = SimpleNamespace(
+        app_env="production",
+        allowed_data_source_hosts="warehouse.internal.example",
+        blocked_data_source_hosts="",
+        database_url="postgresql+psycopg://control:secret@control-plane-db:5432/control",
+    )
+    monkeypatch.setattr(routes, "get_settings", lambda: settings)
+    monkeypatch.setattr(
+        routes.socket,
+        "getaddrinfo",
+        mock.Mock(return_value=[(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("10.20.30.40", 0))]),
+    )
+
+    routes._validate_data_source_uri("postgresql+psycopg://user:pass@warehouse.internal.example:5432/app")
 
 
 @mock.patch("src.control_plane.app.api.routes.get_settings")

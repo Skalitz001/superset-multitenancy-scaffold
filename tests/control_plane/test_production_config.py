@@ -17,6 +17,7 @@ def test_production_settings_reject_development_defaults():
     assert "BASE_SUPERSET_AUTO_START" in message
     assert "TENANT_SUPERSET_IMAGE" in message
     assert "ALLOWED_SUPERSET_HOSTS" in message
+    assert "ALLOWED_DATA_SOURCE_HOSTS" in message
     assert "DATABASE_URL" in message
     assert "TENANT_SUPERSET_VERSION" in message
 
@@ -40,6 +41,7 @@ def test_production_settings_accept_non_development_values():
         tenant_superset_image="registry.example/superset@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         base_superset_auto_start=False,
         allowed_superset_hosts="*.superset.example.com",
+        allowed_data_source_hosts="warehouse.example.com",
         trusted_proxy_cidrs="10.0.0.0/8",
         tenant_superset_version="3.1.0",
     )
@@ -77,5 +79,6 @@ def test_production_settings_reject_unsafe_database_urls(database_url):
             tenant_superset_image="registry.example/superset@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
             base_superset_auto_start=False,
             allowed_superset_hosts="*.superset.example.com",
+            allowed_data_source_hosts="warehouse.example.com",
             trusted_proxy_cidrs="10.0.0.0/8",
         )
