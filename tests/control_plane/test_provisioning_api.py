@@ -1501,7 +1501,8 @@ def test_local_role_permission_sync_requires_active_instance_context(mock_copy_p
 
 
 @mock.patch("src.control_plane.app.api.routes.DockerProvisioner")
-def test_provisioning_job_records_redacted_failure(mock_docker_provisioner_class):
+@mock.patch("src.control_plane.app.api.routes.time.sleep", return_value=None)
+def test_provisioning_job_records_redacted_failure(_mock_sleep, mock_docker_provisioner_class):
     mock_provisioner = mock.Mock()
     mock_docker_provisioner_class.return_value = mock_provisioner
     mock_provisioner.provision.side_effect = RuntimeError("password=super-secret")
@@ -1528,7 +1529,7 @@ def test_provisioning_job_records_redacted_failure(mock_docker_provisioner_class
     assert instance.status == Status.suspended
     assert job.status == "failed"
     assert job.current_step == "error"
-    assert job.attempt_count == 1
+    assert job.attempt_count == 3
     assert job.lease_expires_at is None
     assert job.last_error == "password=[REDACTED]"
 
@@ -1682,6 +1683,43 @@ def test_revoke_superset_user_endpoint_allows_inactive_user(mock_revoke):
         mock_revoke.assert_called_once()
         event = db.query(AuditEvent).filter(AuditEvent.action == "superset.user_revoked").one()
         assert json.loads(event.payload_json)["revoked_role_ids"] == [2, 9]
+    finally:
+        db.close()
+        app.dependency_overrides.clear()
+
+def test_provisioning_retries_transient_docker_failure():
+    client, db, actor_id, tenant_id = build_client()
+    try:
+        with mock.patch("src.control_plane.app.api.routes.DockerProvisioner") as docker_class, \
+             mock.patch("src.control_plane.app.api.routes.wait_for_superset_admin_login"), \
+             mock.patch("src.control_plane.app.api.routes.SessionLocal", return_value=db), \
+             mock.patch("src.control_plane.app.api.routes.time.sleep"):
+            provisioner = docker_class.return_value
+            provisioner.provision.side_effect = [
+                RuntimeError("temporary Docker daemon failure"),
+                {"admin_password": "generated-admin-pw"},
+            ]
+            provisioner.get_containers_status.return_value = {"status": "active", "containers": {}}
+            response = client.post(
+                "/api/v1/instances/provision",
+                headers=auth_headers(actor_id),
+                json={
+                    "tenant_id": tenant_id,
+                    "deployment_type": "docker",
+                    "port": 8089,
+                    "redis_db": 1,
+                    "superset_admin_password": "provided-admin-pw",
+                },
+            )
+
+        assert response.status_code == 201
+        instance = db.query(SupersetInstance).filter_by(tenant_id=tenant_id).one()
+        job = db.query(ProvisioningJob).filter_by(instance_id=instance.id).one()
+        assert instance.status == Status.active
+        assert job.status == "succeeded"
+        assert job.attempt_count == 2
+        assert job.last_error is None
+        assert provisioner.provision.call_count == 2
     finally:
         db.close()
         app.dependency_overrides.clear()

@@ -194,7 +194,7 @@ half-created tenants, and invisible background failures.
 - [~] Add actor-scoped, payload-fingerprinted idempotency keys for tenant/instance provisioning requests; durable queue delivery and reconciliation remain pending.
 - [~] Add distributed locks around port/resource allocation and instance creation; PostgreSQL provisioning paths now use a transaction-scoped advisory lock, while explicit resource reservations and non-PostgreSQL multi-process coordination remain pending.
 - [~] Persist provisioning progress and terminal step errors in a database-backed provisioning job row; step history and durable worker execution remain pending.
-- [ ] Add retry policies with backoff and terminal failure states.
+- [~] Add bounded Docker provisioning retries with 5/15-second backoff, persisted attempt counts, redacted retry errors, and terminal exhaustion; durable queue delivery, health-step retries, and compensating cleanup remain pending.
 - [ ] Add compensating cleanup for failed DB creation, config rendering, Superset init, and user sync.
 - [ ] Stop using generated host ports as production routing identity.
 - [~] Record the configured `TENANT_SUPERSET_VERSION` on provisioned instances instead of hardcoded `3.1.0`; verifying it against image contents and release evidence remains pending.

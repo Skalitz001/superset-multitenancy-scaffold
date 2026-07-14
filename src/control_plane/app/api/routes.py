@@ -140,6 +140,7 @@ def _set_provisioning_job_state(
     status: str | None = None,
     current_step: str | None = None,
     last_error: str | None = None,
+    clear_error: bool = False,
     started: bool = False,
     completed: bool = False,
     increment_attempt: bool = False,
@@ -154,7 +155,9 @@ def _set_provisioning_job_state(
         job.status = status
     if current_step is not None:
         job.current_step = current_step
-    if last_error is not None:
+    if clear_error:
+        job.last_error = None
+    elif last_error is not None:
         job.last_error = last_error
     if increment_attempt:
         job.attempt_count += 1
@@ -1896,6 +1899,55 @@ def _get_used_redis_dbs(db: Session) -> set[int]:
     return used_dbs
 
 
+PROVISIONING_MAX_ATTEMPTS = 3
+PROVISIONING_RETRY_BACKOFF_SECONDS = (5, 15)
+
+def _provision_with_retries(
+    *,
+    db: Session,
+    job_id: int | None,
+    provisioner: DockerProvisioner,
+    provision_kwargs: dict,
+    instance_slug: str,
+) -> dict | None:
+    for attempt_index in range(PROVISIONING_MAX_ATTEMPTS):
+        if attempt_index:
+            if _job_cancel_requested(db, job_id):
+                try:
+                    provisioner.deprovision(instance_slug)
+                except Exception:
+                    log.warning("provisioning_cleanup_after_cancel_failed", extra={"instance_slug": instance_slug})
+                return None
+            _set_provisioning_job_state(
+                db,
+                job_id,
+                status="running",
+                current_step=f"docker_retry_{attempt_index + 1}",
+                increment_attempt=True,
+            )
+        try:
+            return provisioner.provision(**provision_kwargs)
+        except Exception as exc:
+            if attempt_index == PROVISIONING_MAX_ATTEMPTS - 1:
+                raise
+            _set_provisioning_job_state(
+                db,
+                job_id,
+                status="running",
+                current_step="docker_retry_wait",
+                last_error=redact_sensitive_text(str(exc)),
+            )
+            if _job_cancel_requested(db, job_id):
+                try:
+                    provisioner.deprovision(instance_slug)
+                except Exception:
+                    log.warning("provisioning_cleanup_after_cancel_failed", extra={"instance_slug": instance_slug})
+                return None
+            time.sleep(PROVISIONING_RETRY_BACKOFF_SECONDS[attempt_index])
+    raise RuntimeError("Provisioning retry policy exhausted")
+
+
+
 def _async_provision_task(
     instance_id: int,
     tenant_slug: str,
@@ -1934,7 +1986,11 @@ def _async_provision_task(
             provision_kwargs["instance_slug"] = instance_slug
         if admin_password:
             provision_kwargs["admin_password"] = admin_password
-        res = provisioner.provision(**provision_kwargs)
+        res = _provision_with_retries(db=db, job_id=job_id, provisioner=provisioner, provision_kwargs=provision_kwargs, instance_slug=instance_slug)
+        if res is None:
+            provisioning_status = "cancelled"
+            _mark_provisioning_cancelled(db, instance_id, job_id)
+            return
         if _job_cancel_requested(db, job_id):
             provisioner.deprovision(instance_slug)
             provisioning_status = "cancelled"
@@ -1955,7 +2011,7 @@ def _async_provision_task(
             return
 
         # 2. Periodically check health check for up to 2 minutes
-        _set_provisioning_job_state(db, job_id, current_step="health_check")
+        _set_provisioning_job_state(db, job_id, current_step="health_check", clear_error=True)
         is_healthy = False
         for _ in range(24):
             time.sleep(5)
