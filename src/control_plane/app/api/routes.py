@@ -1258,6 +1258,7 @@ def sync_user_to_superset(payload: SupersetUserSyncRequest, db: Session = Depend
             "superset_role_name": sync_result["superset_role_name"],
             "created_user": sync_result["created_user"],
             "created_role": sync_result["created_role"],
+            "revoked_role_ids": sync_result.get("revoked_role_ids", []),
         },
     )
     return {
@@ -1368,6 +1369,7 @@ def issue_superset_credentials(
             "superset_role_name": sync_result["superset_role_name"],
             "created_user": sync_result["created_user"],
             "created_role": sync_result["created_role"],
+            "revoked_role_ids": sync_result.get("revoked_role_ids", []),
             "login_url": login_url,
         },
     )
@@ -1383,6 +1385,7 @@ def issue_superset_credentials(
         "superset_role_name": sync_result["superset_role_name"],
         "created_user": sync_result["created_user"],
         "created_role": sync_result["created_role"],
+        "revoked_role_ids": sync_result.get("revoked_role_ids", []),
         "credential_secret_id": secret.id,
         "login_url": login_url,
     }

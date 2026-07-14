@@ -259,7 +259,7 @@ Value added: avoids corrupting Superset internals and improves upgrade safety.
 - [ ] Prefer Superset REST APIs, a tenant-local Superset CLI command, or a minimal authenticated Superset-side service hook.
 - [ ] Make role creation and permission copying version-aware.
 - [ ] Add rollback behavior for failed role/user sync.
-- [ ] Reconcile Superset roles to the exact desired control-plane state instead of preserving stale elevated roles.
+- [~] Reconcile Superset roles to the exact desired control-plane state instead of preserving stale elevated roles; sync updates now replace the user role set and record revoked role IDs, while disable/delete reconciliation remains pending.
 - [ ] Disable or delete Superset users immediately when tenant access, user status, or role assignments are revoked.
 - [ ] Make control-plane assignment changes and Superset synchronization retryable and externally consistent.
 - [ ] Add tests against the actual Superset version in use.

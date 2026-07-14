@@ -188,7 +188,8 @@ def sync_control_plane_user_to_superset(
     if existing_user_id:
         if fail_if_user_exists:
             raise ValueError(f"Superset username already exists: {username}")
-        role_ids = list(dict.fromkeys([*existing_superset_user_role_ids(client, access_token, existing_user_id), role_id]))
+        existing_role_ids = existing_superset_user_role_ids(client, access_token, existing_user_id)
+        revoked_role_ids = sorted(set(existing_role_ids) - {role_id})
         client.update_user(
             access_token,
             csrf_token,
@@ -198,7 +199,7 @@ def sync_control_plane_user_to_superset(
             last_name=last_name,
             email=user.email,
             password=superset_password,
-            role_ids=role_ids,
+            role_ids=[role_id],
         )
         return {
             "superset_user_id": existing_user_id,
@@ -206,6 +207,7 @@ def sync_control_plane_user_to_superset(
             "superset_role_name": role_name,
             "created_user": False,
             "created_role": created_role,
+            "revoked_role_ids": revoked_role_ids,
         }
 
     created_user = client.create_user(
@@ -224,4 +226,5 @@ def sync_control_plane_user_to_superset(
         "superset_role_name": role_name,
         "created_user": True,
         "created_role": created_role,
+        "revoked_role_ids": [],
     }

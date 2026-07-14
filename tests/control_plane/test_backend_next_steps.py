@@ -181,7 +181,7 @@ def test_sync_existing_superset_user_updates_password_and_role(mock_client_class
 
 @mock.patch("src.control_plane.app.services.superset_sync.copy_role_permissions", return_value=0)
 @mock.patch("src.control_plane.app.services.superset_sync.SupersetClient")
-def test_sync_existing_superset_user_preserves_existing_roles(mock_client_class, _mock_copy_permissions):
+def test_sync_existing_superset_user_revokes_stale_roles(mock_client_class, _mock_copy_permissions):
     client, db, actor_id, instance_id = build_client()
     try:
         role = PlatformRole(name="Manager", description="", level_rank=50)
@@ -215,7 +215,7 @@ def test_sync_existing_superset_user_preserves_existing_roles(mock_client_class,
         assert result["superset_user_id"] == 44
         _, args, kwargs = superset.update_user.mock_calls[0]
         assert args[2] == 44
-        assert kwargs["role_ids"] == [2, 3]
+        assert kwargs["role_ids"] == [3]
         superset.create_user.assert_not_called()
     finally:
         db.close()

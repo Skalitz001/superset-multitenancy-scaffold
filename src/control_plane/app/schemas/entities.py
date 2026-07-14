@@ -126,6 +126,7 @@ class SupersetUserSyncResponse(BaseModel):
     superset_role_name: str
     created_user: bool
     created_role: bool
+    revoked_role_ids: list[int] = Field(default_factory=list)
 
 
 class SupersetCredentialIssueRequest(BaseModel):
@@ -173,6 +174,7 @@ class SupersetCredentialIssueResponse(BaseModel):
     superset_role_name: str
     created_user: bool
     created_role: bool
+    revoked_role_ids: list[int] = Field(default_factory=list)
     credential_secret_id: int
     login_url: str
 
