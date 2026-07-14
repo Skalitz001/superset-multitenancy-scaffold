@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     control_plane_api_key: str = "dev-control-plane-key"
     secret_backend: str = "local"
     secret_encryption_key: str = "dev-secret-encryption-key-change-me"
+    secret_encryption_key_version: int = Field(default=1, ge=1, le=1000000)
+    secret_encryption_previous_keys: str = ""
     vault_addr: str = ""
     vault_token: str = ""
     vault_mount: str = "secret"

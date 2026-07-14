@@ -110,31 +110,57 @@ def _key_stream(key: bytes, nonce: bytes, length: int) -> bytes:
     return b"".join(blocks)[:length]
 
 
-def encrypt_secret_value(value: str) -> str:
-    """Encrypt a local development secret using a keyed stream.
+def _configured_local_keys() -> dict[int, bytes]:
+    settings = get_settings()
+    raw_keys = {settings.secret_encryption_key_version: settings.secret_encryption_key}
+    for entry in settings.secret_encryption_previous_keys.split(","):
+        entry = entry.strip()
+        if not entry:
+            continue
+        version_text, separator, key = entry.partition(":")
+        if not separator or not version_text.isdigit() or not key:
+            raise ValueError("SECRET_ENCRYPTION_PREVIOUS_KEYS must use version:key entries")
+        version = int(version_text)
+        if version < 1:
+            raise ValueError("Secret encryption key versions must be positive")
+        raw_keys.setdefault(version, key)
+    return {version: hashlib.sha256(key.encode("utf-8")).digest() for version, key in raw_keys.items()}
 
-    This keeps plaintext out of the control-plane database for the MVP. Production
-    should replace this with KMS/Vault/Fernet and managed key rotation.
-    """
-    key = hashlib.sha256(get_settings().secret_encryption_key.encode("utf-8")).digest()
+
+def encrypt_secret_value(value: str) -> str:
+    """Encrypt a local-development secret with a versioned key identifier."""
+    settings = get_settings()
+    key_version = settings.secret_encryption_key_version
+    key = _configured_local_keys()[key_version]
     nonce = os.urandom(16)
     plaintext = value.encode("utf-8")
     stream = _key_stream(key, nonce, len(plaintext))
     ciphertext = bytes(a ^ b for a, b in zip(plaintext, stream))
     tag = hmac.new(key, nonce + ciphertext, hashlib.sha256).digest()
-    return base64.urlsafe_b64encode(nonce + tag + ciphertext).decode("ascii")
+    encoded = base64.urlsafe_b64encode(nonce + tag + ciphertext).decode("ascii")
+    return f"v{key_version}:{encoded}"
 
 
 def decrypt_secret_value(token: str) -> str:
-    key = hashlib.sha256(get_settings().secret_encryption_key.encode("utf-8")).digest()
-    raw = base64.urlsafe_b64decode(token.encode("ascii"))
+    keys = _configured_local_keys()
+    expected_version: int | None = None
+    encoded = token
+    prefix, separator, remainder = token.partition(":")
+    if separator and prefix.startswith("v") and prefix[1:].isdigit():
+        expected_version = int(prefix[1:])
+        encoded = remainder
+        if expected_version not in keys:
+            raise ValueError("Secret encryption key version is not configured")
+
+    raw = base64.urlsafe_b64decode(encoded.encode("ascii"))
     nonce, tag, ciphertext = raw[:16], raw[16:48], raw[48:]
-    expected = hmac.new(key, nonce + ciphertext, hashlib.sha256).digest()
-    if not hmac.compare_digest(tag, expected):
-        raise ValueError("Secret integrity check failed")
-    stream = _key_stream(key, nonce, len(ciphertext))
-    plaintext = bytes(a ^ b for a, b in zip(ciphertext, stream))
-    return plaintext.decode("utf-8")
+    candidates = (keys[expected_version],) if expected_version is not None else tuple(keys.values())
+    for key in candidates:
+        expected = hmac.new(key, nonce + ciphertext, hashlib.sha256).digest()
+        if hmac.compare_digest(tag, expected):
+            stream = _key_stream(key, nonce, len(ciphertext))
+            return bytes(a ^ b for a, b in zip(ciphertext, stream)).decode("utf-8")
+    raise ValueError("Secret integrity check failed")
 
 
 def _configured_secret_store() -> VaultKV2SecretStore | None:

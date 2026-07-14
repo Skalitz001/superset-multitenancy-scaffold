@@ -1,4 +1,5 @@
 import json
+import pytest
 from types import SimpleNamespace
 
 from sqlalchemy import create_engine
@@ -106,3 +107,37 @@ def test_managed_secret_row_contains_only_vault_reference(monkeypatch):
 
     secret_service.delete_secret_reference(secret.ciphertext)
     assert not stored
+
+def test_local_secret_ciphertext_survives_configured_key_rotation(monkeypatch):
+    old_settings = SimpleNamespace(
+        secret_backend="local",
+        secret_encryption_key="old-development-key",
+        secret_encryption_key_version=1,
+        secret_encryption_previous_keys="",
+    )
+    new_settings = SimpleNamespace(
+        secret_backend="local",
+        secret_encryption_key="new-development-key",
+        secret_encryption_key_version=2,
+        secret_encryption_previous_keys="1:old-development-key",
+    )
+
+    monkeypatch.setattr(secret_service, "get_settings", lambda: old_settings)
+    old_token = secret_service.encrypt_secret_value("rotatable-secret")
+    assert old_token.startswith("v1:")
+
+    monkeypatch.setattr(secret_service, "get_settings", lambda: new_settings)
+    assert secret_service.decrypt_secret_value(old_token) == "rotatable-secret"
+    new_token = secret_service.encrypt_secret_value("rotatable-secret")
+    assert new_token.startswith("v2:")
+    assert secret_service.decrypt_secret_value(new_token) == "rotatable-secret"
+
+    missing_previous_key = SimpleNamespace(
+        secret_backend="local",
+        secret_encryption_key="new-development-key",
+        secret_encryption_key_version=2,
+        secret_encryption_previous_keys="",
+    )
+    monkeypatch.setattr(secret_service, "get_settings", lambda: missing_previous_key)
+    with pytest.raises(ValueError, match="key version"):
+        secret_service.decrypt_secret_value(old_token)
