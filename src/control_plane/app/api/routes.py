@@ -2104,6 +2104,76 @@ def _dispatch_provisioning_outbox_event(event_id: int, task_kwargs: dict) -> Non
         raise
     _mark_provisioning_outbox_event(event_id, status="processed", processed=True)
 
+PROVISIONING_OUTBOX_LEASE_SECONDS = 900
+PROVISIONING_OUTBOX_BATCH_SIZE = 10
+
+
+def _provisioning_outbox_task_kwargs(payload: dict) -> dict:
+    if payload.get("admin_password_supplied"):
+        raise ValueError("Provisioning requests with explicit admin passwords require manual retry")
+    required = ("instance_id", "job_id", "tenant_slug", "instance_slug", "port", "redis_db", "tenant_id", "actor_user_id")
+    if any(key not in payload for key in required):
+        raise ValueError("Provisioning outbox payload is incomplete")
+    return {
+        "instance_id": int(payload["instance_id"]),
+        "tenant_slug": str(payload["tenant_slug"]),
+        "instance_slug": str(payload["instance_slug"]),
+        "port": int(payload["port"]),
+        "redis_db": int(payload["redis_db"]),
+        "actor_user_id": int(payload["actor_user_id"]),
+        "job_id": int(payload["job_id"]),
+        "admin_username": str(payload.get("admin_username") or "admin"),
+        "admin_password": None,
+        "admin_provider": str(payload.get("admin_provider") or "db"),
+        "request_id": payload.get("request_id"),
+    }
+
+
+def dispatch_pending_provisioning_outbox_events(db: Session, *, now=None, limit: int = PROVISIONING_OUTBOX_BATCH_SIZE) -> int:
+    """Replay durable, password-free provisioning events from the database outbox."""
+    now = now or utc_now()
+    limit = max(1, min(limit, 100))
+    stale_before = now - timedelta(seconds=PROVISIONING_OUTBOX_LEASE_SECONDS)
+    stale_events = (
+        db.query(OutboxEvent)
+        .filter(OutboxEvent.status == "processing", OutboxEvent.available_at <= stale_before)
+        .order_by(OutboxEvent.id)
+        .limit(limit)
+        .all()
+    )
+    for event in stale_events:
+        event.status = "pending"
+        event.available_at = now
+        event.last_error = "Provisioning outbox worker lease expired; event requeued"
+    db.commit()
+
+    events = (
+        db.query(OutboxEvent)
+        .filter(OutboxEvent.status == "pending", OutboxEvent.available_at <= now)
+        .order_by(OutboxEvent.id)
+        .limit(limit)
+        .all()
+    )
+    dispatched = 0
+    for event in events:
+        try:
+            payload = json.loads(event.payload_json)
+            task_kwargs = _provisioning_outbox_task_kwargs(payload)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            event.status = "manual_retry_required"
+            event.last_error = "Provisioning outbox event cannot be replayed without operator input"
+            db.commit()
+            continue
+        db.commit()
+        try:
+            _dispatch_provisioning_outbox_event(event.id, task_kwargs)
+        except Exception:
+            log.warning("provisioning_outbox_replay_failed", extra={"event_id": event.id})
+        else:
+            dispatched += 1
+    return dispatched
+
+
 def _async_provision_task(
     instance_id: int,
     tenant_slug: str,
@@ -2381,6 +2451,7 @@ def provision_instance(
                 "instance_id": instance.id,
                 "job_id": job.id,
                 "tenant_id": tenant.id,
+                "actor_user_id": actor.user_id,
                 "tenant_slug": tenant.slug,
                 "instance_slug": resource_slug,
                 "port": port,

@@ -2009,3 +2009,79 @@ def test_local_secret_reencrypt_endpoint_rotates_and_audits_local_ciphertext():
     finally:
         app.dependency_overrides.clear()
         db.close()
+
+
+def _durable_outbox_payload(tenant_id: int, actor_id: int, *, password_supplied: bool = False) -> dict:
+    return {
+        "instance_id": 91,
+        "job_id": 92,
+        "tenant_id": tenant_id,
+        "actor_user_id": actor_id,
+        "tenant_slug": "tenant-a",
+        "instance_slug": "tenant-a-instance-91",
+        "port": 8091,
+        "redis_db": 9,
+        "admin_username": "admin",
+        "admin_provider": "db",
+        "admin_password_supplied": password_supplied,
+        "request_id": "outbox-replay-request",
+    }
+
+
+def test_provisioning_outbox_replays_password_free_events_and_reclaims_stale_leases(monkeypatch):
+    client, db, actor_id, tenant_id = build_client()
+    del client
+    session_factory = sessionmaker(bind=db.get_bind(), autocommit=False, autoflush=False)
+    monkeypatch.setattr(routes, "SessionLocal", session_factory)
+    event = OutboxEvent(
+        event_type="instance.provision_requested",
+        aggregate_type="provisioning_job",
+        aggregate_id="92",
+        tenant_id=tenant_id,
+        actor_user_id=actor_id,
+        payload_json=json.dumps(_durable_outbox_payload(tenant_id, actor_id)),
+        status="processing",
+        available_at=routes.utc_now() - timedelta(seconds=routes.PROVISIONING_OUTBOX_LEASE_SECONDS + 1),
+    )
+    db.add(event)
+    db.commit()
+
+    with mock.patch.object(routes, "_async_provision_task") as mock_task:
+        assert routes.dispatch_pending_provisioning_outbox_events(db) == 1
+        mock_task.assert_called_once()
+        task_kwargs = mock_task.call_args.kwargs
+        assert task_kwargs["actor_user_id"] == actor_id
+        assert task_kwargs["admin_password"] is None
+        assert "password" not in task_kwargs
+
+    db.expire_all()
+    persisted = db.get(OutboxEvent, event.id)
+    assert persisted.status == "processed"
+    assert persisted.processed_at is not None
+    db.close()
+
+
+def test_provisioning_outbox_holds_explicit_password_events_for_manual_retry(monkeypatch):
+    client, db, actor_id, tenant_id = build_client()
+    del client
+    event = OutboxEvent(
+        event_type="instance.provision_requested",
+        aggregate_type="provisioning_job",
+        aggregate_id="93",
+        tenant_id=tenant_id,
+        actor_user_id=actor_id,
+        payload_json=json.dumps(_durable_outbox_payload(tenant_id, actor_id, password_supplied=True)),
+        status="pending",
+        available_at=routes.utc_now(),
+    )
+    db.add(event)
+    db.commit()
+
+    with mock.patch.object(routes, "_async_provision_task") as mock_task:
+        assert routes.dispatch_pending_provisioning_outbox_events(db) == 0
+        mock_task.assert_not_called()
+
+    db.refresh(event)
+    assert event.status == "manual_retry_required"
+    assert "password" not in event.last_error.lower()
+    db.close()
