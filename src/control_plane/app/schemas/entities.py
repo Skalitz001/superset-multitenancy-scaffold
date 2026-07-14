@@ -129,6 +129,24 @@ class SupersetUserSyncResponse(BaseModel):
     revoked_role_ids: list[int] = Field(default_factory=list)
 
 
+class SupersetUserRevokeRequest(BaseModel):
+    instance_id: int = PositiveId
+    user_id: int = PositiveId
+    superset_username: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.@-]{3,80}$")
+    superset_admin_secret_id: int | None = OptionalPositiveId
+    superset_admin_username: str = Field(default="admin", min_length=1, max_length=80)
+    superset_admin_password: str | None = Field(default=None, min_length=1, max_length=1024)
+    superset_admin_provider: Provider = "db"
+
+
+class SupersetUserRevokeResponse(BaseModel):
+    instance_id: int
+    user_id: int
+    superset_user_id: int | None
+    disabled: bool
+    revoked_role_ids: list[int] = Field(default_factory=list)
+
+
 class SupersetCredentialIssueRequest(BaseModel):
     instance_id: int = PositiveId
     user_id: int = PositiveId

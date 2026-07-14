@@ -117,3 +117,25 @@ def test_health_and_login_propagate_trace_context():
     assert post.call_args.kwargs["headers"]["traceparent"].startswith("00-abcdefabcdefabcdefabcdefabcdefab-")
     assert get.call_args.kwargs["follow_redirects"] is False
     assert post.call_args.kwargs["follow_redirects"] is False
+
+def test_update_user_omits_password_when_not_rotating_credentials():
+    client = SupersetClient("http://superset.example")
+
+    with mock.patch.object(SupersetClient, "authenticated_put", return_value={"id": 44}) as put:
+        result = client.update_user(
+            "access-token",
+            "csrf-token",
+            44,
+            username="revoked_user",
+            first_name="Revoked",
+            last_name="User",
+            email="revoked@example.local",
+            role_ids=[],
+            active=False,
+        )
+
+    assert result == {"id": 44}
+    payload = put.call_args.args[3]
+    assert payload["roles"] == []
+    assert payload["active"] is False
+    assert "password" not in payload

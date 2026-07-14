@@ -1650,3 +1650,38 @@ def test_provisioning_rolls_back_when_audit_insert_fails(mock_record_audit):
     assert db.query(ProvisioningJob).count() == 0
     assert db.query(AuditEvent).count() == 0
     mock_record_audit.assert_called_once()
+
+@mock.patch("src.control_plane.app.api.routes.revoke_superset_user_access")
+def test_revoke_superset_user_endpoint_allows_inactive_user(mock_revoke):
+    client, db, actor_id, tenant_id = build_client()
+    try:
+        instance = SupersetInstance(tenant_id=tenant_id, url="http://localhost:8089", status=Status.active)
+        user = User(email="disabled@example.local", display_name="Disabled User", status=Status.disabled)
+        db.add_all([instance, user])
+        db.commit()
+        mock_revoke.return_value = {"superset_user_id": 44, "disabled": True, "revoked_role_ids": [2, 9]}
+
+        response = client.post(
+            "/api/v1/superset/revoke-user",
+            headers=auth_headers(actor_id),
+            json={
+                "instance_id": instance.id,
+                "user_id": user.id,
+                "superset_admin_password": "admin-password",
+            },
+        )
+
+        assert response.status_code == 200
+        assert response.json() == {
+            "instance_id": instance.id,
+            "user_id": user.id,
+            "superset_user_id": 44,
+            "disabled": True,
+            "revoked_role_ids": [2, 9],
+        }
+        mock_revoke.assert_called_once()
+        event = db.query(AuditEvent).filter(AuditEvent.action == "superset.user_revoked").one()
+        assert json.loads(event.payload_json)["revoked_role_ids"] == [2, 9]
+    finally:
+        db.close()
+        app.dependency_overrides.clear()

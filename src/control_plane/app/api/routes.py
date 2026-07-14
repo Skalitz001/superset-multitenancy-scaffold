@@ -49,6 +49,8 @@ from src.control_plane.app.schemas.entities import (
     SupersetRolePermissionSyncResponse,
     SupersetUserSyncRequest,
     SupersetUserSyncResponse,
+    SupersetUserRevokeRequest,
+    SupersetUserRevokeResponse,
     TenantCreate,
     TenantRead,
     UserCreate,
@@ -61,7 +63,7 @@ from src.control_plane.app.services.audit import record_audit_event
 from src.control_plane.app.services.instance_lifecycle import allowed_instance_transitions
 from src.control_plane.app.services.secrets import delete_secret_reference, load_superset_admin_secret, store_superset_admin_secret, store_superset_user_secret
 from src.control_plane.app.services.superset_permission_sync import copy_superset_role_permissions_local
-from src.control_plane.app.services.superset_sync import BASE_ROLE_BY_PLATFORM_ROLE, sync_control_plane_user_to_superset, tenant_role_name, username_from_email
+from src.control_plane.app.services.superset_sync import BASE_ROLE_BY_PLATFORM_ROLE, revoke_superset_user_access, sync_control_plane_user_to_superset, tenant_role_name, username_from_email
 
 router = APIRouter()
 log = logging.getLogger("control_plane.api")
@@ -1267,6 +1269,68 @@ def sync_user_to_superset(payload: SupersetUserSyncRequest, db: Session = Depend
         **sync_result,
     }
 
+
+
+
+@router.post("/superset/revoke-user", response_model=SupersetUserRevokeResponse, tags=["tenant-admin"])
+def revoke_user_from_superset(
+    payload: SupersetUserRevokeRequest,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    instance = db.get(SupersetInstance, payload.instance_id)
+    if not instance:
+        raise HTTPException(status_code=404, detail="Instance not found")
+    if not can_manage_tenant(db, actor.user_id, instance.tenant_id, minimum_rank=ADMIN_RANK):
+        raise HTTPException(status_code=403, detail="Actor cannot revoke users for this instance")
+    if instance.status == Status.deleted:
+        raise HTTPException(status_code=409, detail="Instance is deleted")
+
+    user = db.get(User, payload.user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    _require_user_visible_for_binding(db, actor, user, "revoke Superset access for")
+
+    credentials = resolve_superset_admin_auth(
+        db,
+        instance,
+        SupersetAdminAuthRequest(
+            instance_id=payload.instance_id,
+            superset_admin_secret_id=payload.superset_admin_secret_id,
+            superset_admin_username=payload.superset_admin_username,
+            superset_admin_password=payload.superset_admin_password,
+            superset_admin_provider=payload.superset_admin_provider,
+        ),
+        actor_user_id=actor.user_id,
+        purpose="revoke_superset_user",
+    )
+    try:
+        revoke_result = revoke_superset_user_access(
+            instance=instance,
+            user_email=user.email,
+            user_username=payload.superset_username,
+            admin_username=credentials.username,
+            admin_password=credentials.password,
+            admin_provider=credentials.provider,
+        )
+    except (SupersetClientError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    record_audit_event(
+        db,
+        action="superset.user_revoked",
+        target_type="superset_user",
+        target_id=revoke_result["superset_user_id"] or str(user.id),
+        actor_user_id=actor.user_id,
+        tenant_id=instance.tenant_id,
+        payload={
+            "control_plane_user_id": user.id,
+            "instance_id": instance.id,
+            "disabled": revoke_result["disabled"],
+            "revoked_role_ids": revoke_result["revoked_role_ids"],
+        },
+    )
+    return {"instance_id": instance.id, "user_id": user.id, **revoke_result}
 
 
 

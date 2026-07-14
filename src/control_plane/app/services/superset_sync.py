@@ -228,3 +228,55 @@ def sync_control_plane_user_to_superset(
         "created_role": created_role,
         "revoked_role_ids": [],
     }
+
+
+def revoke_superset_user_access(
+    *,
+    instance: SupersetInstance,
+    user_email: str,
+    user_username: str | None,
+    admin_username: str,
+    admin_password: str,
+    admin_provider: str,
+) -> dict:
+    client = SupersetClient(instance.url)
+    credentials = SupersetCredentials(
+        base_url=instance.url,
+        username=admin_username,
+        password=admin_password,
+        provider=admin_provider,
+    )
+    access_token = client.login(credentials)
+    csrf_token = client.csrf_token(access_token)
+    users = client.list_users(access_token).get("result", [])
+    target = next(
+        (
+            row
+            for row in users
+            if (user_username and row.get("username") == user_username)
+            or row.get("email") == user_email
+        ),
+        None,
+    )
+    if target is None:
+        return {"superset_user_id": None, "disabled": False, "revoked_role_ids": []}
+
+    existing_role_ids = existing_superset_user_role_ids(client, access_token, int(target["id"]))
+    username = target.get("username") or user_username or username_from_email(user_email)
+    client.update_user(
+        access_token,
+        csrf_token,
+        int(target["id"]),
+        username=username,
+        first_name=target.get("first_name") or "User",
+        last_name=target.get("last_name") or "",
+        email=target.get("email") or user_email,
+        role_ids=[],
+        password=None,
+        active=False,
+    )
+    return {
+        "superset_user_id": int(target["id"]),
+        "disabled": True,
+        "revoked_role_ids": sorted(set(existing_role_ids)),
+    }

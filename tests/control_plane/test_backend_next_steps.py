@@ -9,7 +9,7 @@ from src.control_plane.app.db.session import Base, get_db
 from src.control_plane.app.main import app
 from src.control_plane.app.integrations.superset_client import SupersetClientError
 from src.control_plane.app.models.entities import PlatformRole, Secret, SupersetInstance, Tenant, User, UserTenantRole
-from src.control_plane.app.services.superset_sync import sync_control_plane_user_to_superset
+from src.control_plane.app.services.superset_sync import revoke_superset_user_access, sync_control_plane_user_to_superset
 
 API_KEY = "dev-control-plane-key"
 
@@ -264,6 +264,39 @@ def test_sync_existing_superset_user_matches_by_email_when_username_changes(mock
         assert kwargs["username"] == "new_username"
         assert kwargs["password"] == "ChangedPass123!"
         superset.create_user.assert_not_called()
+    finally:
+        db.close()
+        app.dependency_overrides.clear()
+
+@mock.patch("src.control_plane.app.services.superset_sync.SupersetClient")
+def test_revoke_superset_user_disables_user_and_removes_roles(mock_client_class):
+    client, db, actor_id, instance_id = build_client()
+    try:
+        instance = db.get(SupersetInstance, instance_id)
+        superset = mock_client_class.return_value
+        superset.login.return_value = "access"
+        superset.csrf_token.return_value = "csrf"
+        superset.list_users.side_effect = [
+            {"result": [{"id": 44, "username": "revoked_user", "email": "revoked@example.local", "first_name": "Revoked", "last_name": "User"}]},
+            {"result": [{"id": 44, "roles": [{"id": 2}, {"id": 9}]}]},
+        ]
+        superset.update_user.return_value = {"id": 44}
+
+        result = revoke_superset_user_access(
+            instance=instance,
+            user_email="revoked@example.local",
+            user_username="revoked_user",
+            admin_username="admin",
+            admin_password="adminpw",
+            admin_provider="db",
+        )
+
+        assert result == {"superset_user_id": 44, "disabled": True, "revoked_role_ids": [2, 9]}
+        superset.update_user.assert_called_once()
+        kwargs = superset.update_user.call_args.kwargs
+        assert kwargs["role_ids"] == []
+        assert kwargs["password"] is None
+        assert kwargs["active"] is False
     finally:
         db.close()
         app.dependency_overrides.clear()

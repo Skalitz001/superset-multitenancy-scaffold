@@ -262,8 +262,8 @@ class SupersetClient:
         first_name: str,
         last_name: str,
         email: str,
-        password: str,
         role_ids: list[int],
+        password: str | None = None,
         active: bool = True,
     ) -> dict[str, Any]:
         payload = {
@@ -271,10 +271,12 @@ class SupersetClient:
             "first_name": first_name,
             "last_name": last_name,
             "email": email,
-            "password": password,
+
             "roles": role_ids,
             "active": active,
         }
+        if password is not None:
+            payload["password"] = password
         return self.authenticated_put(access_token, csrf_token, f"/api/v1/security/users/{user_id}", payload)
 
     def authenticated_get(self, access_token: str, path: str) -> dict[str, Any]:
