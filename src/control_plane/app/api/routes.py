@@ -61,7 +61,7 @@ from src.control_plane.app.security.hierarchy import ADMIN_RANK, can_assign_role
 from src.control_plane.app.security.redaction import redact_sensitive_text
 from src.control_plane.app.services.audit import record_audit_event
 from src.control_plane.app.services.instance_lifecycle import allowed_instance_transitions
-from src.control_plane.app.services.secrets import delete_secret_reference, load_superset_admin_secret, store_superset_admin_secret, store_superset_user_secret
+from src.control_plane.app.services.secrets import bulk_reencrypt_local_secrets, delete_secret_reference, load_superset_admin_secret, store_superset_admin_secret, store_superset_user_secret
 from src.control_plane.app.services.superset_permission_sync import copy_superset_role_permissions_local
 from src.control_plane.app.services.superset_sync import BASE_ROLE_BY_PLATFORM_ROLE, revoke_superset_user_access, sync_control_plane_user_to_superset, tenant_role_name, username_from_email
 
@@ -1034,6 +1034,38 @@ def list_secrets(q: str | None = Query(None, min_length=1, max_length=120), limi
         pattern = f"%{q}%"
         query = query.filter(or_(Secret.name.ilike(pattern), Secret.target_type.ilike(pattern), Secret.target_id.ilike(pattern)))
     return _apply_pagination(query.order_by(Secret.id.desc()), limit, offset).all()
+
+
+@router.post(
+    "/secrets/re-encrypt-local",
+    tags=["platform-admin"],
+    dependencies=[Depends(require_non_production_route)],
+    include_in_schema=False,
+)
+def reencrypt_local_secret_values(
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    _require_global_super_admin(db, actor)
+    try:
+        rotated = bulk_reencrypt_local_secrets(db, commit=False)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
+        record_audit_event(
+            db,
+            action="secret.bulk_reencrypted",
+            target_type="secret_store",
+            target_id="local",
+            actor_user_id=actor.user_id,
+            payload={"rotated_count": rotated},
+            commit=False,
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return {"rotated": rotated}
 
 
 @router.post("/secrets/superset-admin", response_model=SecretRead, status_code=201, tags=["tenant-admin"])

@@ -6,7 +6,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from src.control_plane.app.db.session import Base
-from src.control_plane.app.models.entities import SupersetInstance, Tenant, User
+from src.control_plane.app.models.entities import SupersetInstance, Secret, Tenant, User
 from src.control_plane.app.services import secrets as secret_service
 
 
@@ -141,3 +141,58 @@ def test_local_secret_ciphertext_survives_configured_key_rotation(monkeypatch):
     monkeypatch.setattr(secret_service, "get_settings", lambda: missing_previous_key)
     with pytest.raises(ValueError, match="key version"):
         secret_service.decrypt_secret_value(old_token)
+
+
+def test_bulk_reencrypt_local_secrets_rotates_ciphertext_to_current_key(monkeypatch):
+    old_settings = SimpleNamespace(
+        secret_backend="local",
+        secret_encryption_key="old-development-key",
+        secret_encryption_key_version=1,
+        secret_encryption_previous_keys="",
+    )
+    new_settings = SimpleNamespace(
+        secret_backend="local",
+        secret_encryption_key="new-development-key",
+        secret_encryption_key_version=2,
+        secret_encryption_previous_keys="1:old-development-key",
+    )
+    monkeypatch.setattr(secret_service, "get_settings", lambda: old_settings)
+    old_token = secret_service.encrypt_secret_value("bulk-rotation-secret")
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(bind=engine)
+    session = sessionmaker(bind=engine)()
+    tenant = Tenant(name="Rotate", slug="rotate")
+    actor = User(email="rotate@example.local", display_name="Rotate")
+    session.add_all([tenant, actor])
+    session.commit()
+    instance = SupersetInstance(tenant_id=tenant.id, url="https://rotate.example.com")
+    session.add(instance)
+    session.commit()
+    secret = Secret(
+        tenant_id=tenant.id,
+        target_type="superset_instance",
+        target_id=str(instance.id),
+        name="superset_admin_credentials",
+        ciphertext=old_token,
+        key_version=1,
+        created_by=actor.id,
+    )
+    session.add(secret)
+    session.commit()
+
+    try:
+        monkeypatch.setattr(secret_service, "get_settings", lambda: new_settings)
+        assert secret_service.bulk_reencrypt_local_secrets(session) == 1
+        session.refresh(secret)
+        assert secret.ciphertext.startswith("v2:")
+        assert secret_service.decrypt_secret_value(secret.ciphertext) == "bulk-rotation-secret"
+        assert "bulk-rotation-secret" not in secret.ciphertext
+    finally:
+        session.close()
+
+
+def test_bulk_reencrypt_local_secrets_fails_closed_for_vault(monkeypatch):
+    monkeypatch.setattr(secret_service, "get_settings", _vault_settings)
+    with pytest.raises(ValueError, match="SECRET_BACKEND=local"):
+        secret_service.bulk_reencrypt_local_secrets(None)

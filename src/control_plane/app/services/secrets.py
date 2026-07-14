@@ -163,6 +163,25 @@ def decrypt_secret_value(token: str) -> str:
     raise ValueError("Secret integrity check failed")
 
 
+def bulk_reencrypt_local_secrets(db: Session, *, commit: bool = True) -> int:
+    """Re-encrypt development-only local ciphertext with the current key version."""
+    if get_settings().secret_backend.strip().lower() != "local":
+        raise ValueError("Bulk local re-encryption is only available with SECRET_BACKEND=local")
+    secrets = db.query(Secret).filter(~Secret.ciphertext.startswith("vault:v2:")).all()
+    try:
+        for secret in secrets:
+            plaintext = decrypt_secret_value(secret.ciphertext)
+            secret.ciphertext = encrypt_secret_value(plaintext)
+        if commit:
+            db.commit()
+        else:
+            db.flush()
+    except Exception:
+        db.rollback()
+        raise
+    return len(secrets)
+
+
 def _configured_secret_store() -> VaultKV2SecretStore | None:
     backend = get_settings().secret_backend.strip().lower()
     if backend == "local":

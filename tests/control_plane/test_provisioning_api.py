@@ -1966,3 +1966,46 @@ def test_admin_secret_creation_rolls_back_when_audit_insert_fails(mock_superset_
     finally:
         app.dependency_overrides.clear()
         db.close()
+
+
+def test_local_secret_reencrypt_endpoint_rotates_and_audits_local_ciphertext():
+    client, db, actor_id, tenant_id = build_client()
+    try:
+        instance = SupersetInstance(
+            tenant_id=tenant_id,
+            url="http://rotate.example",
+            status=Status.active,
+        )
+        db.add(instance)
+        db.commit()
+        secret = store_superset_admin_secret(
+            db,
+            instance=instance,
+            username="admin",
+            password="rotation-password",
+            provider="db",
+            actor_user_id=actor_id,
+        )
+        original_ciphertext = secret.ciphertext
+
+        response = client.post(
+            "/api/v1/secrets/re-encrypt-local",
+            headers=auth_headers(actor_id),
+        )
+
+        assert response.status_code == 200
+        assert response.json() == {"rotated": 1}
+        db.refresh(secret)
+        assert secret.ciphertext.startswith("v")
+        assert secret.ciphertext != original_ciphertext
+        assert "rotation-password" not in secret.ciphertext
+        audit = (
+            db.query(AuditEvent)
+            .filter(AuditEvent.action == "secret.bulk_reencrypted")
+            .one()
+        )
+        assert audit.actor_user_id == actor_id
+        assert json.loads(audit.payload_json)["rotated_count"] == 1
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
