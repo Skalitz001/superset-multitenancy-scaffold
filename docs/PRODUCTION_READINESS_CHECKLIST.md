@@ -189,12 +189,12 @@ Relevant current surfaces:
 Value added: removes common production failure modes: duplicate resources,
 half-created tenants, and invisible background failures.
 
-- [ ] Move long-running provisioning out of FastAPI request/background tasks.
-- [ ] Use a durable job queue such as Celery, RQ, Dramatiq, or an external workflow engine.
-- [~] Add actor-scoped, payload-fingerprinted idempotency keys for tenant/instance provisioning requests; durable queue delivery and reconciliation remain pending.
+- [~] Move long-running provisioning out of FastAPI request/background tasks; production requests now commit and return after enqueueing a durable outbox event, while local development retains the background shortcut and worker supervision remains pending.
+- [~] Use a durable job queue such as Celery, RQ, Dramatiq, or an external workflow engine; the database-backed provisioning outbox worker is implemented, while migration to a managed queue and operational supervision remain pending.
+- [~] Add actor-scoped, payload-fingerprinted idempotency keys for tenant/instance provisioning requests; database outbox delivery is implemented, while distributed reconciliation remains pending.
 - [~] Add distributed locks around port/resource allocation and instance creation; PostgreSQL provisioning paths now use a transaction-scoped advisory lock, while explicit resource reservations and non-PostgreSQL multi-process coordination remain pending.
-- [~] Persist provisioning progress and terminal step errors in a database-backed provisioning job row; step history and durable worker execution remain pending.
-- [~] Add bounded Docker provisioning retries with 5/15-second backoff, persisted attempt counts, redacted retry errors, and terminal exhaustion; durable queue delivery, health-step retries, and compensating cleanup remain pending.
+- [~] Persist provisioning progress and terminal step errors in a database-backed provisioning job row; step history remains pending; a dedicated durable outbox worker now executes committed jobs.
+- [~] Add bounded Docker provisioning retries with 5/15-second backoff, persisted attempt counts, redacted retry errors, and terminal exhaustion; health-step retries and compensating cleanup remain pending.
 - [~] Add best-effort Docker stack cleanup for provisioning exceptions and failed health checks; database/config/Superset metadata rollback and user-sync compensation remain pending.
 - [ ] Stop using generated host ports as production routing identity.
 - [~] Record the configured `TENANT_SUPERSET_VERSION` on provisioned instances instead of hardcoded `3.1.0`; verifying it against image contents and release evidence remains pending.
@@ -202,7 +202,7 @@ half-created tenants, and invisible background failures.
 - [ ] Add integration tests for duplicate requests, failure during each step, retry, and deprovision.
 - [~] Persist allocated ports and Redis database assignments on instance rows with nullable unique constraints and release them on deletion; database names, queue assignments, and hostnames remain pending.
 - [~] Add job leases, cancellation, timeout handling, and a reconciler for work abandoned by a crashed worker; cancellation endpoints, worker checks, and expired-lease reconciliation are implemented, while durable worker timeouts and compensating cleanup remain pending.
-- [~] Use a transactional outbox so provisioning requests and queued jobs cannot diverge; provisioning stores a password-free request event with the instance/idempotency/job transaction, and the database worker now reclaims stale leases and replays generated- or explicit-password events through encrypted pending-secret references, while worker crash recovery and external side-effect compensation remain pending.
+- [~] Use a transactional outbox so provisioning requests and queued jobs cannot diverge; provisioning stores a password-free request event with the instance/idempotency/job transaction, and the database worker now reclaims stale leases and replays generated- or explicit-password events through encrypted pending-secret references, while worker supervision and external side-effect compensation remain pending.
 
 Relevant current surfaces:
 
@@ -311,7 +311,7 @@ Value added: lets operators detect failures and prove who changed what.
 - [ ] Export metrics through a supported multi-process collector and verify scrape behavior after restarts.
 - [ ] Export real OpenTelemetry spans to a configured collector with sampling and redaction policy.
 - [ ] Configure alert rules, routing, deduplication, notification delivery, and staging fire drills.
-- [~] Commit business mutations and their audit/outbox records atomically; provisioning, user/tenant/instance registration, role assignment/deletion, tenant deletion, health-gated activation, admin-secret creation, cancellation, and reconciliation now stage their audit insert in the same transaction, while external Superset/Docker mutations and a durable outbox remain pending.
+- [~] Commit business mutations and their audit/outbox records atomically; provisioning, user/tenant/instance registration, role assignment/deletion, tenant deletion, health-gated activation, admin-secret creation, cancellation, and reconciliation now stage their audit insert in the same transaction, while external Superset/Docker mutations, compensation, and non-provisioning outbox events remain pending.
 - [ ] Prevent audit update/delete with a restricted database role and export events to immutable storage.
 
 Relevant current surfaces:

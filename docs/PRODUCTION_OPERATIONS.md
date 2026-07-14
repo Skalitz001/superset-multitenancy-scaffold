@@ -53,6 +53,16 @@ RPO/RTO, and the trigger for adopting an orchestrator.
 
 The repository's reference artifact is [the hardened Docker production bundle](../infra/docker/production/README.md). It runs the control plane and TLS proxy only; PostgreSQL, Redis, Vault, backups, and tenant metadata remain external managed state.
 
+## Durable Provisioning Worker
+
+Production provisioning is enqueue-only: the ASGI process commits the request and returns, and a dedicated internal worker reclaims and executes pending outbox events. Run the worker in the restricted provisioning-agent environment that has the approved Docker/agent access; do not add it to the public proxy process.
+
+```sh
+PYTHONPATH=. python scripts/provisioning_outbox_worker.py --interval-seconds 5
+```
+
+Use `--once` for a controlled polling pass during maintenance or recovery. Event claims are atomic, stale processing leases are requeued, and plaintext credentials are loaded only from encrypted pending-secret references. The current worker invokes the repository Docker provisioner; replacing that access with a narrowly scoped provisioning agent remains a deployment prerequisite.
+
 ## Tenant Lifecycle Workflows
 
 ### Provision

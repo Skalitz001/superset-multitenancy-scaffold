@@ -4,13 +4,14 @@ from datetime import timedelta
 from types import SimpleNamespace
 from unittest import mock
 import pytest
-from fastapi import HTTPException
+from fastapi import BackgroundTasks, HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from src.control_plane.app.core.config import Settings
+from src.control_plane.app.schemas.entities import InstanceProvisionRequest
 from src.control_plane.app.core.request_context import get_request_id
 from src.control_plane.app.api import routes
 from src.control_plane.app.db.session import Base, get_db
@@ -2062,6 +2063,37 @@ def test_local_secret_reencrypt_endpoint_rotates_and_audits_local_ciphertext():
         db.close()
 
 
+
+def test_production_provisioning_is_enqueue_only(monkeypatch):
+    client, db, actor_id, tenant_id = build_client()
+    del client
+    monkeypatch.setattr(
+        routes,
+        "get_settings",
+        lambda: SimpleNamespace(app_env="production", tenant_superset_version="3.1.0"),
+    )
+    background_tasks = BackgroundTasks()
+    instance = routes.provision_instance(
+        payload=InstanceProvisionRequest(
+            tenant_id=tenant_id,
+            deployment_type="docker",
+            port=8098,
+            redis_db=2,
+        ),
+        background_tasks=background_tasks,
+        db=db,
+        actor=Actor(db.get(User, actor_id)),
+        idempotency_key="production-outbox-test",
+    )
+
+    db.refresh(instance)
+    assert instance.status == Status.provisioning
+    assert background_tasks.tasks == []
+    job = db.query(ProvisioningJob).filter_by(instance_id=instance.id).one()
+    event = db.query(OutboxEvent).filter_by(aggregate_id=str(job.id)).one()
+    assert event.status == "pending"
+
+
 def _durable_outbox_payload(tenant_id: int, actor_id: int, *, password_supplied: bool = False) -> dict:
     return {
         "instance_id": 91,
@@ -2109,6 +2141,35 @@ def test_provisioning_outbox_replays_password_free_events_and_reclaims_stale_lea
     persisted = db.get(OutboxEvent, event.id)
     assert persisted.status == "processed"
     assert persisted.processed_at is not None
+    db.close()
+
+
+
+def test_provisioning_outbox_claim_is_atomic_and_single_use(monkeypatch):
+    client, db, actor_id, tenant_id = build_client()
+    del client
+    event = OutboxEvent(
+        event_type="instance.provision_requested",
+        aggregate_type="provisioning_job",
+        aggregate_id="94",
+        tenant_id=tenant_id,
+        actor_user_id=actor_id,
+        payload_json="{}",
+        status="pending",
+        available_at=routes.utc_now(),
+    )
+    db.add(event)
+    db.commit()
+    session_factory = sessionmaker(bind=db.get_bind(), autocommit=False, autoflush=False)
+    monkeypatch.setattr(routes, "SessionLocal", session_factory)
+
+    with mock.patch.object(routes, "_async_provision_task") as mock_task:
+        routes._dispatch_provisioning_outbox_event(event.id, {})
+        routes._dispatch_provisioning_outbox_event(event.id, {})
+
+    assert mock_task.call_count == 1
+    db.refresh(event)
+    assert event.status == "processed"
     db.close()
 
 

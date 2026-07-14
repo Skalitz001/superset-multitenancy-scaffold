@@ -2150,16 +2150,27 @@ def _mark_provisioning_outbox_event(
 def _dispatch_provisioning_outbox_event(event_id: int, task_kwargs: dict) -> None:
     db = SessionLocal()
     try:
-        event = db.get(OutboxEvent, event_id)
-        if not event or event.status != "pending":
-            return
-        event.status = "processing"
-        event.attempt_count += 1
-        event.available_at = utc_now()
-        event.last_error = None
+        claimed = (
+            db.query(OutboxEvent)
+            .filter(OutboxEvent.id == event_id, OutboxEvent.status == "pending")
+            .update(
+                {
+                    OutboxEvent.status: "processing",
+                    OutboxEvent.attempt_count: OutboxEvent.attempt_count + 1,
+                    OutboxEvent.available_at: utc_now(),
+                    OutboxEvent.last_error: None,
+                },
+                synchronize_session=False,
+            )
+        )
         db.commit()
+    except Exception:
+        db.rollback()
+        raise
     finally:
         db.close()
+    if not claimed:
+        return
     try:
         _async_provision_task(**task_kwargs)
     except Exception as exc:
@@ -2601,7 +2612,7 @@ def provision_instance(
         raise HTTPException(status_code=409, detail="Provisioning request conflicts with an existing allocation") from exc
     db.refresh(instance)
 
-    # Trigger the DockerProvisioner's provision method asynchronously using FastAPI's BackgroundTasks.
+    # Local development may execute the event in FastAPI background tasks; production is enqueue-only.
     task_kwargs = {
         "instance_id": instance.id,
         "tenant_slug": tenant.slug,
@@ -2615,11 +2626,14 @@ def provision_instance(
         "admin_provider": payload.superset_admin_provider,
         "request_id": request_id,
     }
-    background_tasks.add_task(
-        _dispatch_provisioning_outbox_event,
-        event_id=outbox_event.id,
-        task_kwargs=task_kwargs,
-    )
+    if get_settings().app_env.lower() in {"prod", "production"}:
+        log.info("provisioning_queued_for_durable_worker", extra={"event_id": outbox_event.id, "job_id": job.id})
+    else:
+        background_tasks.add_task(
+            _dispatch_provisioning_outbox_event,
+            event_id=outbox_event.id,
+            task_kwargs=task_kwargs,
+        )
 
     return instance
 
