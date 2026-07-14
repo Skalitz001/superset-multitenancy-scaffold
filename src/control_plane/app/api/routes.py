@@ -404,9 +404,10 @@ def create_user(payload: UserCreate, db: Session = Depends(get_db), actor: Actor
         raise HTTPException(status_code=409, detail="User email already exists")
     user = User(**payload.model_dump(), created_by=actor.user_id)
     db.add(user)
-    db.commit()
+    db.flush()
     db.refresh(user)
-    record_audit_event(db, action="user.created", target_type="user", target_id=user.id, actor_user_id=actor.user_id, payload={"email": user.email})
+    record_audit_event(db, action="user.created", target_type="user", target_id=user.id, actor_user_id=actor.user_id, payload={"email": user.email}, commit=False)
+    db.commit()
     return user
 
 
@@ -448,9 +449,10 @@ def create_tenant(payload: TenantCreate, db: Session = Depends(get_db), actor: A
     _validate_tenant_owner(db, actor, payload.owner_user_id, payload.parent_tenant_id)
     tenant = Tenant(**payload.model_dump(), created_by=actor.user_id)
     db.add(tenant)
-    db.commit()
+    db.flush()
     db.refresh(tenant)
-    record_audit_event(db, action="tenant.created", target_type="tenant", target_id=tenant.id, actor_user_id=actor.user_id, tenant_id=tenant.id, payload={"slug": tenant.slug})
+    record_audit_event(db, action="tenant.created", target_type="tenant", target_id=tenant.id, actor_user_id=actor.user_id, tenant_id=tenant.id, payload={"slug": tenant.slug}, commit=False)
+    db.commit()
     return tenant
 
 
@@ -523,9 +525,10 @@ def register_instance(payload: InstanceCreate, db: Session = Depends(get_db), ac
     instance_data["owner_user_id"] = _resolve_instance_owner(db, actor, tenant, payload.owner_user_id)
     instance = SupersetInstance(**instance_data)
     db.add(instance)
-    db.commit()
+    db.flush()
     db.refresh(instance)
-    record_audit_event(db, action="instance.registered", target_type="superset_instance", target_id=instance.id, actor_user_id=actor.user_id, tenant_id=instance.tenant_id, payload={"url": instance.url})
+    record_audit_event(db, action="instance.registered", target_type="superset_instance", target_id=instance.id, actor_user_id=actor.user_id, tenant_id=instance.tenant_id, payload={"url": instance.url}, commit=False)
+    db.commit()
     return instance
 
 
@@ -815,7 +818,7 @@ def assign_role(payload: RoleAssignmentCreate, db: Session = Depends(get_db), ac
 
     assignment = UserTenantRole(**payload.model_dump(exclude={"assigned_by"}), assigned_by=actor.user_id)
     db.add(assignment)
-    db.commit()
+    db.flush()
     db.refresh(assignment)
     record_audit_event(
         db,
@@ -825,7 +828,9 @@ def assign_role(payload: RoleAssignmentCreate, db: Session = Depends(get_db), ac
         actor_user_id=actor.user_id,
         tenant_id=payload.tenant_id,
         payload={"user_id": payload.user_id, "role_id": payload.role_id},
+        commit=False,
     )
+    db.commit()
     return assignment
 
 
@@ -862,7 +867,7 @@ def delete_role_assignment(assignment_id: int, db: Session = Depends(get_db), ac
 
     payload = {"user_id": assignment.user_id, "tenant_id": assignment.tenant_id, "role_id": assignment.role_id}
     db.delete(assignment)
-    db.commit()
+    db.flush()
     record_audit_event(
         db,
         action="role.deleted",
@@ -871,7 +876,9 @@ def delete_role_assignment(assignment_id: int, db: Session = Depends(get_db), ac
         actor_user_id=actor.user_id,
         tenant_id=payload["tenant_id"],
         payload=payload,
+        commit=False,
     )
+    db.commit()
     return {"id": assignment_id, "deleted": True}
 
 

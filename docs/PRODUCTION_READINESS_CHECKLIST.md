@@ -311,7 +311,7 @@ Value added: lets operators detect failures and prove who changed what.
 - [ ] Export metrics through a supported multi-process collector and verify scrape behavior after restarts.
 - [ ] Export real OpenTelemetry spans to a configured collector with sampling and redaction policy.
 - [ ] Configure alert rules, routing, deduplication, notification delivery, and staging fire drills.
-- [~] Commit business mutations and their audit/outbox records atomically; provisioning instance, idempotency, and job creation now stages its audit insert in the same transaction, while other mutation routes and a durable outbox remain pending.
+- [~] Commit business mutations and their audit/outbox records atomically; provisioning, user/tenant/instance registration, and role assignment/deletion now stage their audit insert in the same transaction, while complex lifecycle routes and a durable outbox remain pending.
 - [ ] Prevent audit update/delete with a restricted database role and export events to immutable storage.
 
 Relevant current surfaces:

@@ -1769,3 +1769,66 @@ def test_provisioning_health_failure_compensates_docker_resources():
     finally:
         db.close()
         app.dependency_overrides.clear()
+
+
+@mock.patch("src.control_plane.app.api.routes.record_audit_event", side_effect=RuntimeError("audit unavailable"))
+def test_simple_mutations_roll_back_when_audit_insert_fails(mock_record_audit):
+    client, db, actor_id, tenant_id = build_client()
+    try:
+        role = PlatformRole(name="Rollback User", description="", level_rank=10)
+        target_user = User(email="role-target@example.local", display_name="Role Target")
+        db.add_all([role, target_user])
+        db.flush()
+        seed_assignment = UserTenantRole(
+            user_id=actor_id,
+            tenant_id=tenant_id,
+            role_id=role.id,
+            assigned_by=actor_id,
+        )
+        db.add(seed_assignment)
+        db.commit()
+
+        requests = [
+            (
+                "post",
+                "/api/v1/users",
+                {"email": "rollback@example.local", "display_name": "Rollback User"},
+            ),
+            (
+                "post",
+                "/api/v1/tenants",
+                {"name": "Rollback Tenant", "slug": "rollback-tenant"},
+            ),
+            (
+                "post",
+                "/api/v1/instances",
+                {"tenant_id": tenant_id, "url": "http://rollback.example"},
+            ),
+            (
+                "post",
+                "/api/v1/role-assignments",
+                {"user_id": target_user.id, "tenant_id": tenant_id, "role_id": role.id},
+            ),
+        ]
+        for method, path, payload in requests:
+            with pytest.raises(RuntimeError, match="audit unavailable"):
+                getattr(client, method)(path, headers=auth_headers(actor_id), json=payload)
+            db.rollback()
+
+        with pytest.raises(RuntimeError, match="audit unavailable"):
+            client.delete(
+                f"/api/v1/role-assignments/{seed_assignment.id}",
+                headers=auth_headers(actor_id),
+            )
+        db.rollback()
+
+        assert db.query(User).filter_by(email="rollback@example.local").count() == 0
+        assert db.query(Tenant).filter_by(slug="rollback-tenant").count() == 0
+        assert db.query(SupersetInstance).filter_by(url="http://rollback.example").count() == 0
+        assert db.query(UserTenantRole).filter_by(user_id=actor_id, role_id=role.id).count() == 1
+        assert db.get(UserTenantRole, seed_assignment.id) is not None
+        assert mock_record_audit.call_count == 5
+        assert all(call.kwargs["commit"] is False for call in mock_record_audit.call_args_list)
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
