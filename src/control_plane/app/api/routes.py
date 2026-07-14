@@ -56,7 +56,7 @@ from src.control_plane.app.schemas.entities import (
     UserCreate,
     UserRead,
 )
-from src.control_plane.app.security.auth import Actor, get_current_actor, require_service_api_key
+from src.control_plane.app.security.auth import Actor, ServiceIdentity, get_current_actor, require_service_api_key
 from src.control_plane.app.security.hierarchy import ADMIN_RANK, can_assign_role, can_manage_tenant, get_descendant_tenant_ids, get_highest_scope_rank, has_global_super_admin
 from src.control_plane.app.security.redaction import redact_sensitive_text
 from src.control_plane.app.services.audit import record_audit_event
@@ -946,7 +946,9 @@ def provisioning_dry_run(payload: ProvisioningDryRunRequest, actor: Actor = Depe
 
 
 @router.get("/superset/security-context/{tenant_slug}", tags=["service-only"])
-def superset_security_context(tenant_slug: str, db: Session = Depends(get_db), _: bool = Depends(require_service_api_key)):
+def superset_security_context(tenant_slug: str, db: Session = Depends(get_db), service_identity: bool | ServiceIdentity = Depends(require_service_api_key)):
+    if isinstance(service_identity, ServiceIdentity) and service_identity.tenant_slug != tenant_slug:
+        raise HTTPException(status_code=404, detail="Tenant not found")
     tenant = db.query(Tenant).filter(Tenant.slug == tenant_slug).first()
     if not tenant:
         raise HTTPException(status_code=404, detail="Tenant not found")

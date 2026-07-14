@@ -45,9 +45,9 @@ safe enough to expose beyond a local machine.
 - [ ] Add OIDC/SAML login for the admin portal.
 - [x] Add signed JWT validation with issuer, audience, expiry, clock-claim checks, and a configurable `kid` key ring for rotation; OIDC/SAML token issuance remains an integration responsibility.
 - [ ] Add CSRF protection for browser-based write operations.
-- [ ] Separate human admin auth from service-to-service auth.
-- [ ] Use OAuth client credentials, mTLS, or signed service tokens for Superset-to-control-plane calls.
-- [~] Reject the default `dev-control-plane-key` in production control-plane settings and tenant secret env files; human and service API keys are separate, service-only context uses `X-Control-Plane-Service-API-Key`, and production human routes now reject the API-key shim.
+- [~] Separate human admin auth from service-to-service auth; human and service key rings/audiences are distinct, while the external Superset caller still needs migration from its API-key header.
+- [~] Accept audience-bound signed service tokens carrying a tenant claim on the service-only context route; OAuth client-credential issuance and external caller migration remain pending.
+- [~] Reject the default `dev-control-plane-key` in production control-plane settings and tenant secret env files; human/service API keys are separate, production human routes reject the API-key shim, and service-only routes accept a separate audience-bound bearer token.
 - [ ] Add explicit role-policy checks for each route, not only broad tenant-manage checks.
 - [ ] Add authorization tests for super admin, tenant admin, manager, user, and unauthorized actors.
 - [ ] Bind Superset login to an allowed tenant claim and reject tenant/instance mismatches.
@@ -173,7 +173,7 @@ multi-instance.
 - [ ] Define tenant deletion retention, backup purge, and legal hold behavior.
 - [ ] Add isolation tests proving one tenant cannot list, access, or mutate another tenant's assets.
 - [ ] Use dedicated Celery queues and result-key namespaces so one tenant worker cannot execute another tenant's jobs.
-- [ ] Issue separate, audience-bound control-plane service credentials to each tenant Superset instance.
+- [~] Issue separate, audience-bound control-plane service credentials to each tenant Superset instance; the verifier and tenant claim binding are implemented, while per-tenant token issuance/delivery remains pending.
 - [ ] Prevent tenant containers from reading generated files, volumes, or secrets belonging to another tenant.
 - [ ] Keep the internet-facing control plane away from the raw Docker socket; use a restricted provisioning agent or socket proxy.
 - [ ] Document the residual shared-host risk and the tenant classes permitted on one Docker host.

@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     control_plane_jwt_keys: str = ""
     control_plane_jwt_issuer: str = ""
     control_plane_jwt_audience: str = ""
+    control_plane_service_jwt_keys: str = ""
+    control_plane_service_jwt_issuer: str = ""
+    control_plane_service_jwt_audience: str = "control-plane-service"
     secret_backend: str = "local"
     secret_encryption_key: str = "dev-secret-encryption-key-change-me"
     secret_encryption_key_version: int = Field(default=1, ge=1, le=1000000)
@@ -86,6 +89,19 @@ class Settings(BaseSettings):
             failures.append("CONTROL_PLANE_JWT_ISSUER must be configured in production")
         if not self.control_plane_jwt_audience.strip():
             failures.append("CONTROL_PLANE_JWT_AUDIENCE must be configured in production")
+        service_jwt_entries = [entry.strip() for entry in self.control_plane_service_jwt_keys.split(",") if entry.strip()]
+        if not service_jwt_entries:
+            failures.append("CONTROL_PLANE_SERVICE_JWT_KEYS must contain at least one signing key")
+        else:
+            for entry in service_jwt_entries:
+                key_id, separator, secret = entry.partition(":")
+                if not separator or not key_id or len(secret) < 32:
+                    failures.append("CONTROL_PLANE_SERVICE_JWT_KEYS must use key-id:secret entries with 32-byte secrets")
+                    break
+        if not self.control_plane_service_jwt_issuer.strip():
+            failures.append("CONTROL_PLANE_SERVICE_JWT_ISSUER must be configured in production")
+        if not self.control_plane_service_jwt_audience.strip():
+            failures.append("CONTROL_PLANE_SERVICE_JWT_AUDIENCE must be configured in production")
         if self.secret_backend.strip().lower() != "vault":
             failures.append("SECRET_BACKEND must be vault in production")
         vault_url = urlsplit(self.vault_addr)

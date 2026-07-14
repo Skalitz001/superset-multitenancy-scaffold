@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import UTC, datetime
 import base64
 import hashlib
@@ -13,6 +14,13 @@ from src.control_plane.app.core.alerting import record_auth_failure
 from src.control_plane.app.core.config import get_settings
 from src.control_plane.app.db.session import get_db
 from src.control_plane.app.models.entities import RevokedSession, Status, User
+
+
+@dataclass(frozen=True)
+class ServiceIdentity:
+    subject: str
+    tenant_slug: str
+
 
 
 class Actor:
@@ -41,8 +49,30 @@ def require_control_plane_api_key(
 
 def require_service_api_key(
     service_api_key: str | None = Header(default=None, alias="X-Control-Plane-Service-API-Key"),
-) -> bool:
+    service_token: str | None = Header(default=None, alias="X-Control-Plane-Service-Token"),
+) -> bool | ServiceIdentity:
     settings = get_settings()
+    if service_token is not None:
+        scheme, separator, token = service_token.partition(" ")
+        if scheme.lower() != "bearer" or not separator or not token.strip():
+            record_auth_failure("invalid_service_authorization_header")
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid service bearer token")
+        try:
+            claims = _decode_signed_access_token(
+                token.strip(),
+                settings,
+                keys_setting="control_plane_service_jwt_keys",
+                expected_issuer=settings.control_plane_service_jwt_issuer,
+                expected_audience=settings.control_plane_service_jwt_audience,
+            )
+        except (TypeError, ValueError):
+            record_auth_failure("invalid_service_bearer_token")
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid service bearer token")
+        tenant_slug = claims.get("tenant_slug")
+        if not isinstance(tenant_slug, str) or not tenant_slug.strip():
+            record_auth_failure("missing_service_tenant_claim")
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Service token tenant claim is required")
+        return ServiceIdentity(subject=claims["sub"], tenant_slug=tenant_slug)
     configured_key = settings.control_plane_service_api_key
     if not configured_key and settings.app_env.lower() not in {"prod", "production"}:
         configured_key = settings.control_plane_api_key
@@ -53,9 +83,9 @@ def _decode_base64url(value: str) -> bytes:
     return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
 
 
-def _configured_jwt_keys(settings) -> dict[str, bytes]:
+def _configured_jwt_keys(settings, *, setting_name: str = "control_plane_jwt_keys") -> dict[str, bytes]:
     keys: dict[str, bytes] = {}
-    for entry in settings.control_plane_jwt_keys.split(","):
+    for entry in getattr(settings, setting_name).split(","):
         entry = entry.strip()
         if not entry:
             continue
@@ -79,7 +109,7 @@ def _claim_timestamp(claims: dict, name: str) -> float | None:
     return float(value)
 
 
-def _decode_signed_access_token(token: str, settings) -> dict:
+def _decode_signed_access_token(token: str, settings, *, keys_setting: str = "control_plane_jwt_keys", expected_issuer: str | None = None, expected_audience: str | None = None) -> dict:
     parts = token.split(".")
     if len(parts) != 3:
         raise ValueError("JWT must have three segments")
@@ -94,7 +124,7 @@ def _decode_signed_access_token(token: str, settings) -> dict:
     if not isinstance(claims, dict):
         raise ValueError("JWT claims are invalid")
 
-    keys = _configured_jwt_keys(settings)
+    keys = _configured_jwt_keys(settings, setting_name=keys_setting)
     key_id = header.get("kid")
     if key_id is None and len(keys) == 1:
         key = next(iter(keys.values()))
@@ -110,7 +140,7 @@ def _decode_signed_access_token(token: str, settings) -> dict:
     if not compare_digest(signature, expected_signature):
         raise ValueError("JWT signature is invalid")
 
-    if claims.get("iss") != settings.control_plane_jwt_issuer:
+    if claims.get("iss") != (expected_issuer or settings.control_plane_jwt_issuer):
         raise ValueError("JWT issuer is invalid")
     audience = claims.get("aud")
     if isinstance(audience, str):
@@ -119,7 +149,7 @@ def _decode_signed_access_token(token: str, settings) -> dict:
         audiences = set(audience)
     else:
         audiences = set()
-    if settings.control_plane_jwt_audience not in audiences:
+    if (expected_audience or settings.control_plane_jwt_audience) not in audiences:
         raise ValueError("JWT audience is invalid")
 
     now = time.time()
