@@ -200,7 +200,7 @@ half-created tenants, and invisible background failures.
 - [~] Record the configured `TENANT_SUPERSET_VERSION` on provisioned instances instead of hardcoded `3.1.0`; verifying it against image contents and release evidence remains pending.
 - [ ] Add admin-secret bootstrap through a service account or one-time setup job, not a reusable admin password.
 - [ ] Add integration tests for duplicate requests, failure during each step, retry, and deprovision.
-- [ ] Reserve ports, database names, Redis/queue assignments, and hostnames in database rows protected by unique constraints.
+- [~] Persist allocated ports and Redis database assignments on instance rows with nullable unique constraints and release them on deletion; database names, queue assignments, and hostnames remain pending.
 - [~] Add job leases, cancellation, timeout handling, and a reconciler for work abandoned by a crashed worker; cancellation endpoints, worker checks, and expired-lease reconciliation are implemented, while durable worker timeouts and compensating cleanup remain pending.
 - [ ] Use a transactional outbox so provisioning requests and queued jobs cannot diverge.
 

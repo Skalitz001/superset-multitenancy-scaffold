@@ -570,6 +570,8 @@ def delete_instance(instance_id: int, db: Session = Depends(get_db), actor: Acto
         raise HTTPException(status_code=500, detail=f"Failed to stop instance containers: {exc}") from exc
 
     instance.status = Status.deleted
+    instance.allocated_port = None
+    instance.allocated_redis_db = None
     removed_secrets = _delete_instance_secrets(db, instance)
     db.commit()
     db.refresh(instance)
@@ -711,6 +713,8 @@ def update_instance_lifecycle(
 
     instance.status = next_status
     if next_status == Status.deleted:
+        instance.allocated_port = None
+        instance.allocated_redis_db = None
         removed_secrets = _delete_instance_secrets(db, instance)
     db.commit()
     db.refresh(instance)
@@ -1520,6 +1524,8 @@ def launch_superset_access(
             existing_instances = db.query(SupersetInstance).filter(SupersetInstance.status != Status.deleted).all()
             used_ports = set()
             for row in existing_instances:
+                if row.allocated_port is not None:
+                    used_ports.add(row.allocated_port)
                 if row.url:
                     try:
                         used_ports.add(int(row.url.rsplit(":", 1)[-1].split("/", 1)[0]))
@@ -1540,6 +1546,8 @@ def launch_superset_access(
             deployment_type="docker",
             url=f"http://localhost:{port}",
             metadata_db_ref=None,
+            allocated_port=port,
+            allocated_redis_db=redis_db,
             status=Status.provisioning,
             version=get_settings().tenant_superset_version or None,
         )
@@ -1835,6 +1843,7 @@ def prepare_local_superset_instance(payload: LocalProvisionPrepareRequest, db: S
         deployment_type=payload.deployment_type,
         url=f"http://localhost:{payload.port}",
         metadata_db_ref=metadata_db_ref,
+        allocated_port=payload.port,
         version=None,
     )
     db.add(instance)
@@ -1859,6 +1868,8 @@ def _get_used_redis_dbs(db: Session) -> set[int]:
         # 1. Scan DB active/provisioning/suspended/etc instances to get their slugs
         instances = db.query(SupersetInstance).filter(SupersetInstance.status != Status.deleted).all()
         for inst in instances:
+            if inst.allocated_redis_db is not None:
+                used_dbs.add(inst.allocated_redis_db)
             tenant = db.query(Tenant).filter(Tenant.id == inst.tenant_id).first()
             if tenant:
                 config_file = DEFAULT_TEMPLATE_DIR / "tenants" / tenant.slug / "superset_config.py"
@@ -2167,6 +2178,8 @@ def provision_instance(
         existing_instances = db.query(SupersetInstance).filter(SupersetInstance.status != Status.deleted).all()
         used_ports = set()
         for inst in existing_instances:
+            if inst.allocated_port is not None:
+                used_ports.add(inst.allocated_port)
             if inst.url:
                 try:
                     parts = inst.url.split(":")
@@ -2196,6 +2209,8 @@ def provision_instance(
         deployment_type="docker",
         url=f"http://localhost:{port}",
         metadata_db_ref=None,
+        allocated_port=port,
+        allocated_redis_db=redis_db,
         status=Status.provisioning,
         version=get_settings().tenant_superset_version or None,
     )
@@ -2306,6 +2321,8 @@ def deprovision_instance(
     # Update the instance status to Status.deleted (representing deleted).
     removed_secrets = _delete_instance_secrets(db, instance)
     instance.status = Status.deleted
+    instance.allocated_port = None
+    instance.allocated_redis_db = None
     db.commit()
     db.refresh(instance)
 

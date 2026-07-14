@@ -65,6 +65,8 @@ def test_alembic_baseline_creates_complete_control_plane_schema(tmp_path, monkey
         "status",
         "updated_at",
         "row_version",
+        "allocated_port",
+        "allocated_redis_db",
     }
     assert "key_version" in {column["name"] for column in inspector.get_columns("secrets")}
     assert {column["name"] for column in inspector.get_columns("provisioning_idempotency_keys")} >= {
@@ -117,6 +119,13 @@ def test_alembic_baseline_creates_complete_control_plane_schema(tmp_path, monkey
     }
     assert "uq_user_tenant_roles_user_tenant_role" in unique_constraints
 
+    instance_unique_constraints = {
+        constraint["name"]
+        for constraint in inspector.get_unique_constraints("superset_instances")
+    }
+    assert "uq_superset_instances_allocated_port" in instance_unique_constraints
+    assert "uq_superset_instances_allocated_redis_db" in instance_unique_constraints
+
     secret_unique_constraints = {
         constraint["name"]
         for constraint in inspector.get_unique_constraints("secrets")
@@ -125,7 +134,7 @@ def test_alembic_baseline_creates_complete_control_plane_schema(tmp_path, monkey
 
     with engine.connect() as connection:
         current_heads, expected_heads = database_schema_revision_state(connection)
-    assert current_heads == expected_heads == ("20260616_0003",)
+    assert current_heads == expected_heads == ("20260616_0004",)
 
 
 def test_alembic_upgrade_and_downgrade_against_postgresql(monkeypatch):
@@ -173,7 +182,7 @@ def test_unmigrated_database_is_not_at_alembic_head(tmp_path, monkeypatch):
         current_heads, expected_heads = database_schema_revision_state(connection)
 
     assert current_heads == ()
-    assert expected_heads == ("20260616_0003",)
+    assert expected_heads == ("20260616_0004",)
 
 
 def test_production_init_refuses_to_create_missing_schema(monkeypatch):

@@ -83,7 +83,7 @@ class UserTenantRole(Base):
 
 class SupersetInstance(Base):
     __tablename__ = "superset_instances"
-    __table_args__ = (Index("ix_superset_instances_tenant_status", "tenant_id", "status"),)
+    __table_args__ = (Index("ix_superset_instances_tenant_status", "tenant_id", "status"), UniqueConstraint("allocated_port", name="uq_superset_instances_allocated_port"), UniqueConstraint("allocated_redis_db", name="uq_superset_instances_allocated_redis_db"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="RESTRICT"), index=True)
@@ -91,6 +91,8 @@ class SupersetInstance(Base):
     deployment_type: Mapped[str] = mapped_column(String(50), default="dedicated")
     url: Mapped[str] = mapped_column(String(500))
     metadata_db_ref: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    allocated_port: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    allocated_redis_db: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[Status] = mapped_column(Enum(Status), default=Status.provisioning)
     version: Mapped[str | None] = mapped_column(String(50), nullable=True)
     created_at: Mapped[datetime] = mapped_column(

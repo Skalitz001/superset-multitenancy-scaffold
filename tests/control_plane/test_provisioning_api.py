@@ -116,6 +116,8 @@ def test_provision_instance_success(mock_store_secret, mock_docker_provisioner_c
         assert instance is not None
         assert instance.status == Status.active
         assert instance.deployment_type == "docker"
+        assert instance.allocated_port == 8089
+        assert instance.allocated_redis_db == 1
         job = db.query(ProvisioningJob).filter_by(instance_id=instance.id).one()
         assert job.status == "succeeded"
         assert job.current_step == "complete"
@@ -246,7 +248,9 @@ def test_provision_instance_port_and_redis_auto_allocation(mock_docker_provision
     existing_inst = SupersetInstance(
         tenant_id=tenant_id,
         url="http://localhost:8089",
-        status=Status.active
+        status=Status.active,
+        allocated_port=8089,
+        allocated_redis_db=1,
     )
     db.add(existing_inst)
     db.commit()
@@ -274,6 +278,8 @@ def test_provision_instance_port_and_redis_auto_allocation(mock_docker_provision
         instance = db.query(SupersetInstance).filter(SupersetInstance.tenant_id == new_tenant_id).first()
         assert instance is not None
         assert instance.url == "http://localhost:8090"
+        assert instance.allocated_port == 8090
+        assert instance.allocated_redis_db == 2
 
 
 @mock.patch("src.control_plane.app.api.routes.DockerProvisioner")
@@ -333,7 +339,9 @@ def test_deprovision_instance(mock_docker_provisioner_class):
     inst = SupersetInstance(
         tenant_id=tenant_id,
         url="http://localhost:8089",
-        status=Status.active
+        status=Status.active,
+        allocated_port=8089,
+        allocated_redis_db=1,
     )
     db.add(inst)
     db.commit()
@@ -894,6 +902,8 @@ def test_delete_instance_marks_deleted_removes_secrets_and_deprovisions(mock_doc
         deployment_type="docker",
         metadata_db_ref="superset_tenant_a",
         status=Status.active,
+        allocated_port=8089,
+        allocated_redis_db=1,
     )
     db.add(instance)
     db.commit()
@@ -916,6 +926,8 @@ def test_delete_instance_marks_deleted_removes_secrets_and_deprovisions(mock_doc
     assert response.json()["status"] == "deleted"
     db.refresh(instance)
     assert instance.status == Status.deleted
+    assert instance.allocated_port is None
+    assert instance.allocated_redis_db is None
     assert db.get(Secret, secret_id) is None
     mock_provisioner.deprovision.assert_called_once_with("tenant-a")
 

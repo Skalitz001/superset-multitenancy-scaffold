@@ -48,6 +48,8 @@ class InstanceCreate(BaseModel):
 
 
 class InstanceRead(InstanceCreate):
+    allocated_port: int | None = None
+    allocated_redis_db: int | None = None
     model_config = ConfigDict(from_attributes=True)
     id: int
     status: str
