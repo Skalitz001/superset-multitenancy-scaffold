@@ -242,6 +242,29 @@ def _delete_instance_secrets(db: Session, instance: SupersetInstance) -> int:
     return len(secrets)
 
 
+def _delete_user_instance_secrets(db: Session, *, tenant_id: int, user_id: int) -> int:
+    instance_ids = [
+        row[0]
+        for row in db.query(SupersetInstance.id).filter(SupersetInstance.tenant_id == tenant_id).all()
+    ]
+    removed = 0
+    for instance_id in instance_ids:
+        user_target = f"{instance_id}:{user_id}"
+        secrets = (
+            db.query(Secret)
+            .filter(
+                Secret.target_type == "superset_instance_user",
+                or_(Secret.target_id == user_target, Secret.target_id.startswith(user_target + ":")),
+            )
+            .all()
+        )
+        for secret in secrets:
+            delete_secret_reference(secret.ciphertext)
+            db.delete(secret)
+            removed += 1
+    return removed
+
+
 def _require_instance_context(
     db: Session,
     instance: SupersetInstance,
@@ -949,7 +972,26 @@ def delete_role_assignment(assignment_id: int, db: Session = Depends(get_db), ac
     if not can_assign_role(db, actor.user_id, assignment.tenant_id, role):
         raise HTTPException(status_code=403, detail="Actor cannot delete equal or higher roles in this tenant scope")
 
-    payload = {"user_id": assignment.user_id, "tenant_id": assignment.tenant_id, "role_id": assignment.role_id}
+    remaining_assignments = (
+        db.query(UserTenantRole)
+        .filter(
+            UserTenantRole.user_id == assignment.user_id,
+            UserTenantRole.tenant_id == assignment.tenant_id,
+            UserTenantRole.id != assignment.id,
+        )
+        .count()
+    )
+    removed_user_secrets = 0
+    if remaining_assignments == 0:
+        removed_user_secrets = _delete_user_instance_secrets(
+            db, tenant_id=assignment.tenant_id, user_id=assignment.user_id
+        )
+    payload = {
+        "user_id": assignment.user_id,
+        "tenant_id": assignment.tenant_id,
+        "role_id": assignment.role_id,
+        "removed_superset_credentials": removed_user_secrets,
+    }
     db.delete(assignment)
     db.flush()
     record_audit_event(

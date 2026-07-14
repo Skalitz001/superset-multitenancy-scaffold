@@ -769,6 +769,46 @@ def test_launch_access_recovers_generated_docker_admin_secret(mock_sync, tmp_pat
     secret = db.query(Secret).filter_by(target_type="superset_instance", target_id=str(instance.id), name="superset_admin_credentials").one()
     assert secret.tenant_id == tenant_id
 
+
+def test_final_role_deletion_removes_only_tenant_user_credentials():
+    client, db, actor_id, tenant_id = build_client()
+    user = User(email="revoke@example.local", display_name="Revoke User")
+    first_role = PlatformRole(name="Revoke User", description="", level_rank=10)
+    second_role = PlatformRole(name="Revoke Manager", description="", level_rank=50)
+    instance = SupersetInstance(tenant_id=tenant_id, url="http://localhost:8089", status=Status.active)
+    db.add_all([user, first_role, second_role, instance])
+    db.commit()
+    first_assignment = UserTenantRole(
+        user_id=user.id, tenant_id=tenant_id, role_id=first_role.id, assigned_by=actor_id
+    )
+    second_assignment = UserTenantRole(
+        user_id=user.id, tenant_id=tenant_id, role_id=second_role.id, assigned_by=actor_id
+    )
+    credential = Secret(
+        tenant_id=tenant_id,
+        target_type="superset_instance_user",
+        target_id=f"{instance.id}:{user.id}:revoke",
+        name="superset_user_credentials",
+        ciphertext="credential-ciphertext",
+    )
+    db.add_all([first_assignment, second_assignment, credential])
+    db.commit()
+
+    first_response = client.delete(
+        f"/api/v1/role-assignments/{first_assignment.id}",
+        headers=auth_headers(actor_id),
+    )
+    assert first_response.status_code == 200
+    assert db.get(Secret, credential.id) is not None
+
+    second_response = client.delete(
+        f"/api/v1/role-assignments/{second_assignment.id}",
+        headers=auth_headers(actor_id),
+    )
+    assert second_response.status_code == 200
+    assert db.get(Secret, credential.id) is None
+
+
 def test_delete_role_assignment_removes_assignment_and_audits():
     client, db, actor_id, tenant_id = build_client()
     user = User(email="analyst@example.local", display_name="Analyst")
