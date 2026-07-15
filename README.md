@@ -1,124 +1,164 @@
 # Superset Multitenancy Control Plane
 
-A lightweight FastAPI control plane and admin portal for running tenant-isolated Apache Superset workspaces on a local Docker-based Superset development stack.
+A practical FastAPI control plane for organizing people, tenants, roles, and
+tenant-specific Apache Superset workspaces from one place.
 
-## What Problem It Solves
+It supports a friendly local Docker workflow and a separate, hardened
+production path.
 
-A plain local Superset stack tends to run every app, worker, beat, nginx, and tenant container in the background. That wastes memory and CPU, and deleted or inactive tenant instances can keep consuming resources.
+> **Status:** local workflows are usable today. Production is still gated by the [production readiness checklist](docs/PRODUCTION_READINESS_CHECKLIST.md) and staging evidence.
 
-This scaffold keeps a registry of tenants, users, roles, credentials, and Superset instances. It starts only the shared base services required by tenant stacks, launches tenant containers on demand, and deprovisions Docker resources when an instance is deleted.
+## Why it exists
 
-## Key Features
+A normal development Superset stack can leave web, worker, beat, proxy, and
+tenant containers running together. That consumes resources and makes tenant
+ownership, access, and cleanup difficult to reason about.
 
-- Tenant and user hierarchy management.
-- Platform role assignment and Superset credential issuing.
-- Docker-backed tenant Superset instance provisioning.
-- On-demand instance start/open flow from the admin portal.
-- Automatic startup of only shared base `db` and `redis` services.
-- Deleted Docker instances are deprovisioned and their secrets are removed.
-- Tenant containers use `restart: "no"` to avoid boot-time resource spikes.
+This project keeps the control-plane record in one database, starts tenant
+services only when they are needed, and makes lifecycle and access decisions
+explicit.
 
-## Local Setup
+## What you can do
 
-Prerequisites:
+- Manage users, tenant hierarchy, platform roles, and role assignments.
+- Register, provision, suspend, resume, and deprovision Superset instances.
+- Issue, synchronize, and revoke tenant-scoped Superset access.
+- Track provisioning jobs, health checks, audit events, and request IDs.
+- Use Vault-backed secret references and signed tokens in production.
+- Run production provisioning through a durable outbox worker.
 
-- Python 3.12+
-- Docker with Compose v2
-- A local Apache Superset checkout at `/home/desktop/superset`
+## Quick start
 
-Install dependencies:
+You need Python 3.12+, PostgreSQL, and Docker with Compose v2. A local Apache
+Superset checkout is required when you want this project to manage tenant
+containers.
+
+From the repository root:
 
 ```bash
-cd /home/desktop/superset-multitenancy-scaffold
 make setup
-```
-
-Initialize or migrate the control-plane database:
-
-```bash
-cd /home/desktop/superset-multitenancy-scaffold
+./scripts/create_postgres_db.sh
 make migrate-db
-```
-
-Start the admin portal:
-
-```bash
-cd /home/desktop/superset-multitenancy-scaffold
+make seed-demo
 make run
 ```
 
-Open:
+If PostgreSQL does not use the development default, create a local `.env` file
+and set `DATABASE_URL`. Local peer authentication commonly uses:
 
-```text
-http://localhost:8080/admin
+```dotenv
+DATABASE_URL=postgresql+psycopg:///superset_control_plane
 ```
 
-The scaffold automatically starts only these shared base services when needed:
+The `.env` file and its backups are ignored by Git. Never commit them.
 
-```text
-superset-db-1
-superset-redis-1
-```
+Open these local pages after the server starts:
 
-Do not run `docker compose up -d` inside `/home/desktop/superset` for normal tenant launches. That starts the full base Superset stack and brings back background resource usage.
+- Admin portal: <http://localhost:8080/admin>
+- API documentation: <http://localhost:8080/docs>
+- Health check: <http://localhost:8080/api/v1/health>
 
-## Launch an Existing Instance
+The demo seed creates a local Super Admin with actor ID `1`. The portal uses
+`dev-control-plane-key` in development. Neither value is a production security
+model.
 
-1. Run the portal:
+The default local Superset checkout is `/home/desktop/superset`. If yours is
+elsewhere, set `TENANT_SUPERSET_DEV_ROOT` and `BASE_SUPERSET_COMPOSE_DIR` in
+`.env`.
 
-```bash
-cd /home/desktop/superset-multitenancy-scaffold
-make run
-```
+For normal tenant launches, let the control plane start only the shared
+development database and Redis services it needs. Starting the complete base
+Superset Compose stack defeats the on-demand resource model.
 
-2. Open:
+## Everyday workflows
 
-```text
-http://localhost:8080/admin
-```
+### Open an existing workspace
 
-3. In the Instances table, click `Open` for the tenant instance.
+1. Start the portal with `make run`.
+2. Open **Instances**.
+3. Select **Open** for the tenant instance.
 
-The portal activates that tenant through the lifecycle API, starts its Docker web and worker containers, then opens the Superset URL.
+The control plane checks lifecycle state, starts the tenant web and worker
+containers when needed, and opens the registered Superset URL.
 
-## Create a New Instance
+### Create access or provision a workspace
 
-1. Run the portal:
+1. Open **Launch Access**.
+2. Choose the person, tenant, and platform role.
+3. Select an active instance or request a new one.
+4. Create the login and open the returned link.
 
-```bash
-cd /home/desktop/superset-multitenancy-scaffold
-make run
-```
+For a new local Docker instance, the backend allocates resources, renders the
+tenant configuration, starts the tenant stack, verifies Superset health, and
+syncs the requested user and role.
 
-2. Open:
+### Suspend or remove an instance
 
-```text
-http://localhost:8080/admin
-```
-
-3. Go to `Launch Access`.
-4. Select the user, organization, and platform role.
-5. Check `Provision a new Superset instance for this launch`.
-6. Click `Create Login & Launch Link`.
-7. Use the returned login URL, username, and password.
-
-The backend allocates a port, creates the tenant metadata database, renders Docker Compose and Superset config, starts only that tenant stack, validates admin login, syncs the user/role, and returns credentials.
+- Set lifecycle state to `suspended` or `disabled` to stop new access.
+- Deprovision or delete an instance to remove its Docker resources and stored
+  control-plane secret references.
 
 ## Useful Commands
 
-Run tests:
+| Command | Purpose |
+| --- | --- |
+| `make setup` | Create `.venv` and install development dependencies. |
+| `make migrate-db` | Upgrade the database to the current Alembic head. |
+| `make init-db` | Seed the standard platform roles. |
+| `make seed-demo` | Seed a local demo tenant, users, roles, and instance. |
+| `make run` | Start the API and admin portal on port 8080. |
+| `make test` | Run the complete test suite. |
+| `make health-checks` | Check registered Superset instances once. |
 
-```bash
-cd /home/desktop/superset-multitenancy-scaffold
-make test
-```
-
-Check running containers:
+Inspect local containers with:
 
 ```bash
 docker ps --format '{{.Names}}	{{.Status}}	{{.Ports}}'
 ```
 
-Stop a tenant instance from the portal by setting lifecycle to `suspended` or `disabled`.
+Production provisioning runs outside the API process:
 
-Delete a tenant instance from the portal or API to remove its Docker stack and stored Superset secrets.
+```bash
+PYTHONPATH=. .venv/bin/python scripts/provisioning_outbox_worker.py --interval-seconds 5
+```
+
+## Local and production are intentionally different
+
+Local mode uses development credentials, source mounts, generated host ports,
+and direct Docker access. Those are conveniences, not production controls.
+
+The production reference uses a separate Compose bundle, signed human and
+service tokens, PostgreSQL migrations, Vault secret references, immutable image
+digests, restrictive destination allowlists, and a dedicated provisioning
+worker. Managed state and backups must survive loss of the Docker host.
+
+Read these before any deployment work:
+
+- [Production operations guide](docs/PRODUCTION_OPERATIONS.md)
+- [Production readiness checklist](docs/PRODUCTION_READINESS_CHECKLIST.md)
+- [Environment variable reference](docs/ENVIRONMENT.md)
+- [Production Docker bundle](infra/docker/production/README.md)
+- [Threat model](infra/docker/production/THREAT_MODEL.md)
+
+## Repository map
+
+| Path | What lives there |
+| --- | --- |
+| `src/control_plane/app/` | FastAPI routes, security controls, services, and portal assets. |
+| `migrations/` | Alembic database history. |
+| `scripts/` | Database, health, worker, and validation commands. |
+| `infra/docker/` | Tenant templates and the hardened production bundle. |
+| `tests/control_plane/` | API, migration, security, provisioning, and packaging tests. |
+| `docs/` | Development, API, operations, recovery, and security documentation. |
+
+Generated tenant configuration, logs, local databases, `.env` files, and
+integration scratch notes are ignored. Keep real credentials, tokens, private
+keys, database dumps, and secret-manager exports outside the repository.
+
+For deeper guidance, see the [development guide](docs/DEVELOPMENT.md), the
+[step-by-step setup guide](docs/SETUP_GUIDE.md), and the
+[API reference](docs/API.md).
+
+Contributions should keep local shortcuts separate from production controls,
+add tests for behavior changes, and update the readiness checklist only when
+the corresponding evidence exists.
