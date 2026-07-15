@@ -50,8 +50,8 @@ safe enough to expose beyond a local machine.
 - [~] Reject the default `dev-control-plane-key` in production control-plane settings and tenant secret env files; human/service API keys are separate, production human routes reject the API-key shim, and service-only routes reject the legacy API-key shim and require a separate audience-bound bearer token.
 - [~] Add explicit role-policy checks for each route, not only broad tenant-manage checks; sync-user now requires an exact control-plane user/tenant/role assignment, while the full route policy matrix remains pending.
 - [ ] Add authorization tests for super admin, tenant admin, manager, user, and unauthorized actors.
-- [ ] Bind Superset login to an allowed tenant claim and reject tenant/instance mismatches.
-- [ ] Define fail-closed behavior when the identity provider or control-plane security context is unavailable or stale.
+- [~] Bind Superset login to an allowed tenant claim and reject tenant/instance mismatches; the signed service security-context route now requires a tenant claim matching the requested tenant, while instance-level claim binding remains pending.
+- [~] Define fail-closed behavior when the identity provider or control-plane security context is unavailable or stale; the security-context route now rejects suspended or deleted tenants, while IdP outage, session freshness, and stale-cache behavior remain pending.
 - [x] Enforce active user, tenant, and instance state on credential, launch, sync, and asset routes.
 - [~] Revoke or downgrade Superset users and roles when control-plane access changes; deletion of a user’s final tenant role now removes control-plane-held Superset credential secrets, while external account disablement and automatic hooks remain pending.
 - [~] Add session revocation and reauthentication for destructive or secret-sensitive operations; JWT logout now writes a database denylist checked on every bearer request, while step-up reauthentication remains pending.

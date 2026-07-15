@@ -1028,7 +1028,7 @@ def provisioning_dry_run(payload: ProvisioningDryRunRequest, actor: Actor = Depe
 def superset_security_context(tenant_slug: str, db: Session = Depends(get_db), service_identity: bool | ServiceIdentity = Depends(require_service_api_key)):
     if isinstance(service_identity, ServiceIdentity) and service_identity.tenant_slug != tenant_slug:
         raise HTTPException(status_code=404, detail="Tenant not found")
-    tenant = db.query(Tenant).filter(Tenant.slug == tenant_slug).first()
+    tenant = db.query(Tenant).filter(Tenant.slug == tenant_slug, Tenant.status == Status.active).first()
     if not tenant:
         raise HTTPException(status_code=404, detail="Tenant not found")
     roles = db.query(PlatformRole).order_by(PlatformRole.level_rank.desc()).all()

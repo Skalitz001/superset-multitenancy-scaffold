@@ -11,7 +11,7 @@ from sqlalchemy.pool import StaticPool
 
 from src.control_plane.app.db.session import Base, get_db
 from src.control_plane.app.main import app
-from src.control_plane.app.models.entities import PlatformRole, Tenant
+from src.control_plane.app.models.entities import PlatformRole, Status, Tenant
 
 
 def test_superset_security_context_returns_tenant_role_mapping():
@@ -112,6 +112,14 @@ def test_signed_service_token_is_audience_and_tenant_bound(monkeypatch):
         )
         assert legacy.status_code == 401
         assert "bearer" in legacy.json()["detail"].lower()
+        tenant = db.query(Tenant).filter_by(slug="tenant-a").one()
+        tenant.status = Status.suspended
+        db.commit()
+        stale = client.get(
+            "/api/v1/superset/security-context/tenant-a",
+            headers={"X-Control-Plane-Service-Token": f"Bearer {token}"},
+        )
+        assert stale.status_code == 404
     finally:
         db.close()
         app.dependency_overrides.clear()
