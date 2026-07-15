@@ -6,7 +6,9 @@ tenant-specific Apache Superset workspaces from one place.
 It supports a friendly local Docker workflow and a separate, hardened
 production path.
 
-> **Status:** local workflows are usable today. Production is still gated by the [production readiness checklist](docs/PRODUCTION_READINESS_CHECKLIST.md) and staging evidence.
+> **Status:** local workflows are usable today. Production deployment still
+> requires security review and staging evidence; start with the
+> [production operations guide](docs/PRODUCTION_OPERATIONS.md).
 
 ## Why it exists
 
@@ -135,7 +137,6 @@ worker. Managed state and backups must survive loss of the Docker host.
 Read these before any deployment work:
 
 - [Production operations guide](docs/PRODUCTION_OPERATIONS.md)
-- [Production readiness checklist](docs/PRODUCTION_READINESS_CHECKLIST.md)
 - [Environment variable reference](docs/ENVIRONMENT.md)
 - [Production Docker bundle](infra/docker/production/README.md)
 - [Threat model](infra/docker/production/THREAT_MODEL.md)
@@ -160,5 +161,5 @@ For deeper guidance, see the [development guide](docs/DEVELOPMENT.md), the
 [API reference](docs/API.md).
 
 Contributions should keep local shortcuts separate from production controls,
-add tests for behavior changes, and update the readiness checklist only when
-the corresponding evidence exists.
+add tests for behavior changes, and document operational evidence alongside the
+relevant control.
