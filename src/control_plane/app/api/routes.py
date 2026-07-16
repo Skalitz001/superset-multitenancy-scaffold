@@ -2164,7 +2164,7 @@ def launch_superset_access(
         db.refresh(instance)
 
         try:
-            provision_kwargs = {"tenant_slug": tenant.slug, "port": port, "redis_db": redis_db}
+            provision_kwargs = {"tenant_slug": tenant.slug, "port": port, "redis_db": redis_db, "instance_id": instance.id}
             if resource_slug != tenant.slug:
                 provision_kwargs["instance_slug"] = resource_slug
             if payload.superset_admin_password:
@@ -2891,7 +2891,7 @@ def _async_provision_task(
         )
         provisioner = DockerProvisioner()
         # 1. Run provisioner
-        provision_kwargs = {"tenant_slug": tenant_slug, "port": port, "redis_db": redis_db}
+        provision_kwargs = {"tenant_slug": tenant_slug, "port": port, "redis_db": redis_db, "instance_id": instance_id}
         if instance_slug != tenant_slug:
             provision_kwargs["instance_slug"] = instance_slug
         if admin_password:

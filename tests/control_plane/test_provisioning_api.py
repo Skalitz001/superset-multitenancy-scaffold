@@ -145,6 +145,7 @@ def test_provision_instance_success(mock_store_secret, mock_docker_provisioner_c
             tenant_slug="tenant-a",
             port=8089,
             redis_db=1,
+            instance_id=instance.id,
             admin_password="provided-admin-pw",
         )
         mock_store_secret.assert_called_once()
@@ -335,6 +336,7 @@ def test_provision_instance_allows_second_instance_for_same_tenant(mock_docker_p
         tenant_slug="tenant-a",
         port=8090,
         redis_db=2,
+        instance_id=data['id'],
         instance_slug=f"tenant-a-{data['id']}",
     )
 
@@ -724,7 +726,7 @@ def test_launch_access_provisions_missing_instance_before_issuing_login(mock_doc
     instance = db.query(SupersetInstance).filter(SupersetInstance.tenant_id == tenant_id).one()
     assert instance.status == Status.active
     assert instance.deployment_type == "docker"
-    mock_provisioner.provision.assert_called_once_with(tenant_slug="tenant-a", port=8089, redis_db=1, admin_password="ProvidedAdmin123!")
+    mock_provisioner.provision.assert_called_once_with(tenant_slug="tenant-a", port=8089, redis_db=1, instance_id=instance.id, admin_password="ProvidedAdmin123!")
     _, kwargs = mock_sync.call_args
     assert kwargs["admin_password"] == "ProvidedAdmin123!"
 

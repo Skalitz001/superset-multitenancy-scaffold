@@ -10,6 +10,7 @@
 {% set cp_api_key = control_plane_api_key | default('dev-control-plane-key') %}
 {% set cp_service_api_key = control_plane_service_api_key | default(cp_api_key) %}
 {% set cp_url = control_plane_url | default('http://control-plane:8080' if production else 'http://host.docker.internal:8080') %}
+{% set cp_instance_id = instance_id | default("") %}
 {% set db_name = metadata_db | default(metadata_db_name) | default('superset_' ~ slug_under) %}
 {% set db_user = database_user | default('superset') %}
 {% set db_pass = database_password | default('superset') %}
@@ -90,6 +91,9 @@ services:
       CONTROL_PLANE_SERVICE_API_KEY: "{{ cp_service_api_key }}"
 {% endif %}
       CONTROL_PLANE_TENANT_SLUG: "{{ control_plane_slug }}"
+{% if production %}
+      CONTROL_PLANE_INSTANCE_ID: "{{ cp_instance_id }}"
+{% endif %}
       CONTROL_PLANE_SYNC_ROLES_ON_LOGIN: "true"
     volumes:
       - ./superset_config.py:/app/pythonpath/superset_config.py
@@ -157,6 +161,9 @@ services:
       CONTROL_PLANE_SERVICE_API_KEY: "{{ cp_service_api_key }}"
 {% endif %}
       CONTROL_PLANE_TENANT_SLUG: "{{ control_plane_slug }}"
+{% if production %}
+      CONTROL_PLANE_INSTANCE_ID: "{{ cp_instance_id }}"
+{% endif %}
       CONTROL_PLANE_SYNC_ROLES_ON_LOGIN: "true"
     volumes:
       - ./superset_config.py:/app/pythonpath/superset_config.py
@@ -242,6 +249,9 @@ services:
       CONTROL_PLANE_SERVICE_API_KEY: "{{ cp_service_api_key }}"
 {% endif %}
       CONTROL_PLANE_TENANT_SLUG: "{{ control_plane_slug }}"
+{% if production %}
+      CONTROL_PLANE_INSTANCE_ID: "{{ cp_instance_id }}"
+{% endif %}
       CONTROL_PLANE_SYNC_ROLES_ON_LOGIN: "true"
     volumes:
       - ./superset_config.py:/app/pythonpath/superset_config.py

@@ -57,7 +57,7 @@ def validate_request(value: Any) -> tuple[str, dict[str, Any]]:
         raise AgentRequestError("operation is invalid")
 
     if operation == "provision":
-        allowed = {"tenant_slug", "instance_slug", "port", "redis_db", "secret_key", "admin_password"}
+        allowed = {"tenant_slug", "instance_slug", "instance_id", "port", "redis_db", "secret_key", "admin_password"}
         if set(payload) - allowed or {"tenant_slug", "port", "redis_db"} - set(payload):
             raise AgentRequestError("provision payload is invalid")
         clean: dict[str, Any] = {
@@ -71,6 +71,11 @@ def validate_request(value: Any) -> tuple[str, dict[str, Any]]:
             raise AgentRequestError("redis_db is invalid")
         if "instance_slug" in payload:
             clean["instance_slug"] = _safe_slug(payload["instance_slug"], "instance_slug")
+        if "instance_id" in payload:
+            instance_id = payload["instance_id"]
+            if isinstance(instance_id, bool) or not isinstance(instance_id, int) or instance_id <= 0:
+                raise AgentRequestError("instance_id is invalid")
+            clean["instance_id"] = instance_id
         for name in ("secret_key", "admin_password"):
             if name in payload:
                 clean[name] = _optional_string(payload[name], name)

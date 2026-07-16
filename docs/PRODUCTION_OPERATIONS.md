@@ -167,8 +167,8 @@ credential-issue workflow after access review.
 
 1. Validate actor authorization and tenant scope.
 2. Reserve tenant resources: metadata DB/schema, Redis namespace, service identity, hostname/path, and image version.
-3. Materialize the per-tenant runtime env file from the managed secret system outside the source checkout; the control plane must not write secret values to it.
-4. Render tenant Superset config from production templates and the external env-file reference.
+3. Issue the short-lived service token for the registered instance, then materialize the per-tenant runtime env file with `CONTROL_PLANE_SERVICE_TOKEN` from the managed secret system outside the source checkout; the control plane must not write secret values to it.
+4. Render tenant Superset config from production templates and the external env-file reference, binding the registered `CONTROL_PLANE_INSTANCE_ID` into the runtime environment.
 5. Run database migrations and Superset initialization.
 6. Verify Superset health, login, CSRF, role sync, and asset listing.
 7. Mark the instance `active` only after smoke checks pass.

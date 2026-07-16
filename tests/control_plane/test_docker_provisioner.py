@@ -213,8 +213,7 @@ def test_production_provisioning_keeps_secrets_in_external_env_file(mock_run, mo
         "SUPERSET_SECRET_KEY": "external-superset-secret-0001",
         "SUPERSET_GUEST_TOKEN_JWT_SECRET": "external-guest-secret-0001",
         "SUPERSET_METADATA_DATABASE_URI": "postgresql+psycopg2://tenant:external-db-password@db:5432/superset_tenant_prod",
-        "CONTROL_PLANE_API_KEY": "production-control-plane-key",
-        "CONTROL_PLANE_SERVICE_API_KEY": "production-service-api-key",
+        "CONTROL_PLANE_SERVICE_TOKEN": "service-token-value-with-at-least-32-characters",
         "SUPERSET_ADMIN_PASSWORD": "provided-admin-password",
     }
     (secret_dir / "tenant-prod.env").write_text(
@@ -230,7 +229,6 @@ def test_production_provisioning_keeps_secrets_in_external_env_file(mock_run, mo
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://control:strong-password@control-plane-db:5432/control")
     monkeypatch.setenv("CONTROL_PLANE_API_KEY", "production-control-plane-key")
-    monkeypatch.setenv("CONTROL_PLANE_SERVICE_API_KEY", "production-service-api-key")
     monkeypatch.setenv("CONTROL_PLANE_JWT_KEYS", "active:production-jwt-secret-value-with-at-least-32-bytes")
     monkeypatch.setenv("CONTROL_PLANE_JWT_ISSUER", "https://issuer.example.com")
     monkeypatch.setenv("CONTROL_PLANE_JWT_AUDIENCE", "control-plane")
@@ -260,6 +258,7 @@ def test_production_provisioning_keeps_secrets_in_external_env_file(mock_run, mo
             port=8093,
             redis_db=2,
             admin_password=secret_values["SUPERSET_ADMIN_PASSWORD"],
+            instance_id=42,
         )
     finally:
         get_settings.cache_clear()
@@ -309,12 +308,22 @@ def test_production_provisioning_keeps_secrets_in_external_env_file(mock_run, mo
     assert "SUPERSET_SECRET_KEY:" not in compose_content
     assert "SUPERSET_METADATA_DATABASE_URI:" not in compose_content
     assert "CONTROL_PLANE_API_KEY:" not in compose_content
+    assert "CONTROL_PLANE_SERVICE_API_KEY:" not in compose_content
+    assert "CONTROL_PLANE_INSTANCE_ID: \"42\"" in compose_content
     assert 'os.environ["SUPERSET_METADATA_DATABASE_URI"]' in config_content
     assert result["superset_secret_key"] is None
     assert result["admin_password"] == secret_values["SUPERSET_ADMIN_PASSWORD"]
     for secret_value in secret_values.values():
         assert secret_value not in compose_content
         assert secret_value not in config_content
+
+
+def test_production_provisioning_requires_registered_instance_id(tmp_path):
+    provisioner = DockerProvisioner.__new__(DockerProvisioner)
+    provisioner.settings = mock.Mock(app_env="production")
+
+    with pytest.raises(RuntimeError, match="registered instance ID"):
+        provisioner.provision(tenant_slug="tenant-prod", port=8090, redis_db=2)
 
 
 def test_production_runtime_root_cannot_be_the_source_checkout(tmp_path):
@@ -561,6 +570,23 @@ def test_rendered_superset_config_rejects_weak_production_secrets(monkeypatch, t
         _load_rendered_superset_config(config_path, "weak_superset_config")
 
 
+def test_production_secret_env_file_rejects_legacy_api_keys(tmp_path):
+    secret_file = tmp_path / "tenant.env"
+    secret_file.write_text("\n".join([
+        "SUPERSET_SECRET_KEY=secret",
+        "SUPERSET_GUEST_TOKEN_JWT_SECRET=guest",
+        "SUPERSET_METADATA_DATABASE_URI=postgresql://metadata",
+        "CONTROL_PLANE_SERVICE_TOKEN=service-token-value-with-at-least-32-characters",
+        "CONTROL_PLANE_API_KEY=legacy-api-key",
+        "SUPERSET_ADMIN_PASSWORD=admin-password",
+    ]) + "\n")
+    provisioner = DockerProvisioner()
+    provisioner.settings = mock.Mock()
+
+    with pytest.raises(RuntimeError, match="legacy control-plane API keys"):
+        provisioner._validate_production_secret_env_file(secret_file, expected_instance_id=1)
+
+
 def test_rendered_superset_config_enables_production_security(monkeypatch, tmp_path):
     from jinja2 import Environment, FileSystemLoader
 
@@ -594,18 +620,17 @@ def test_rendered_superset_config_enables_production_security(monkeypatch, tmp_p
     assert module.FLASK_DEBUG is False
     assert module.TALISMAN_CONFIG["content_security_policy"]["frame-ancestors"] == ["'self'", "https://control.example"]
 
-def test_production_secret_env_file_rejects_development_control_plane_key(tmp_path):
+def test_production_secret_env_file_rejects_invalid_service_token(tmp_path):
     secret_file = tmp_path / "tenant.env"
     secret_file.write_text("\n".join([
         "SUPERSET_SECRET_KEY=secret",
         "SUPERSET_GUEST_TOKEN_JWT_SECRET=guest",
         "SUPERSET_METADATA_DATABASE_URI=postgresql://metadata",
-        "CONTROL_PLANE_API_KEY=dev-control-plane-key",
-        "CONTROL_PLANE_SERVICE_API_KEY=production-service-api-key",
+        "CONTROL_PLANE_SERVICE_TOKEN=short",
         "SUPERSET_ADMIN_PASSWORD=admin-password",
     ]) + "\n")
     provisioner = DockerProvisioner()
-    provisioner.settings = mock.Mock(control_plane_api_key="production-control-plane-key", control_plane_service_api_key="production-service-api-key")
+    provisioner.settings = mock.Mock()
 
-    with pytest.raises(RuntimeError, match="development control-plane API key"):
-        provisioner._validate_production_secret_env_file(secret_file)
+    with pytest.raises(RuntimeError, match="invalid service token"):
+        provisioner._validate_production_secret_env_file(secret_file, expected_instance_id=1)

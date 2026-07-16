@@ -77,10 +77,8 @@ class Settings(BaseSettings):
         failures = []
         if self.control_plane_api_key in {"", "dev-control-plane-key"}:
             failures.append("CONTROL_PLANE_API_KEY must be set to a non-development value")
-        if self.control_plane_service_api_key in {"", "dev-control-plane-key", "changeme"}:
-            failures.append("CONTROL_PLANE_SERVICE_API_KEY must be set to a non-development value")
-        elif self.control_plane_service_api_key == self.control_plane_api_key:
-            failures.append("CONTROL_PLANE_SERVICE_API_KEY must differ from CONTROL_PLANE_API_KEY")
+        if self.control_plane_service_api_key.strip():
+            failures.append("CONTROL_PLANE_SERVICE_API_KEY must be unset in production")
         jwt_entries = [entry.strip() for entry in self.control_plane_jwt_keys.split(",") if entry.strip()]
         if not jwt_entries:
             failures.append("CONTROL_PLANE_JWT_KEYS must contain at least one signing key")

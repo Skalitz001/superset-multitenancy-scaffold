@@ -108,7 +108,7 @@ class DockerProvisioner:
             raise ValueError("Unsafe tenant resource slug for secret env file")
         return secret_dir / f"{resource_slug}.env"
 
-    def _validate_production_secret_env_file(self, secret_env_file: Path) -> None:
+    def _validate_production_secret_env_file(self, secret_env_file: Path, *, expected_instance_id: int) -> None:
         values: dict[str, str] = {}
         for raw_line in secret_env_file.read_text().splitlines():
             line = raw_line.strip()
@@ -123,22 +123,25 @@ class DockerProvisioner:
             "SUPERSET_SECRET_KEY",
             "SUPERSET_GUEST_TOKEN_JWT_SECRET",
             "SUPERSET_METADATA_DATABASE_URI",
-            "CONTROL_PLANE_API_KEY",
-            "CONTROL_PLANE_SERVICE_API_KEY",
+            "CONTROL_PLANE_SERVICE_TOKEN",
             "SUPERSET_ADMIN_PASSWORD",
         }
         missing = sorted(name for name in required if not values.get(name))
         if missing:
             raise RuntimeError("Production tenant secret env file is missing required values: " + ", ".join(missing))
-        if values["CONTROL_PLANE_API_KEY"] in {"dev-control-plane-key", "changeme"}:
-            raise RuntimeError("Production tenant secret env file must not use a development control-plane API key")
-        if values["CONTROL_PLANE_API_KEY"] != self.settings.control_plane_api_key:
-            raise RuntimeError("Production tenant control-plane API key does not match the control-plane configuration")
-        configured_service_key = getattr(self.settings, "control_plane_service_api_key", "")
-        if values["CONTROL_PLANE_SERVICE_API_KEY"] in {"dev-control-plane-key", "changeme"}:
-            raise RuntimeError("Production tenant secret env file must not use a development service API key")
-        if values["CONTROL_PLANE_SERVICE_API_KEY"] != configured_service_key:
-            raise RuntimeError("Production tenant service API key does not match the control-plane configuration")
+        legacy_names = sorted(
+            name for name in ("CONTROL_PLANE_API_KEY", "CONTROL_PLANE_SERVICE_API_KEY") if name in values
+        )
+        if legacy_names:
+            raise RuntimeError(
+                "Production tenant secret env file must not include legacy control-plane API keys: "
+                + ", ".join(legacy_names)
+            )
+        service_token = values["CONTROL_PLANE_SERVICE_TOKEN"]
+        if len(service_token) < 32 or any(character in service_token for character in "\r\n"):
+            raise RuntimeError("Production tenant secret env file contains an invalid service token")
+        if isinstance(expected_instance_id, bool) or not isinstance(expected_instance_id, int) or expected_instance_id <= 0:
+            raise RuntimeError("Production provisioning requires a registered instance ID")
 
     def _run_compose(self, tenant_slug: str, compose_args: list[str], error_context: str) -> None:
         tenant_dir, compose_file = self._tenant_dir_and_compose_file(tenant_slug)
@@ -238,9 +241,13 @@ class DockerProvisioner:
         secret_key: str | None = None,
         admin_password: str | None = None,
         instance_slug: str | None = None,
+        instance_id: int | None = None,
     ) -> dict:
         """Provision tenant database, render configuration files, and start docker compose stack."""
         resource_slug = instance_slug or tenant_slug
+        production = self._is_production()
+        if production and (isinstance(instance_id, bool) or not isinstance(instance_id, int) or instance_id <= 0):
+            raise RuntimeError("Production provisioning requires a registered instance ID")
         if self._agent_client is not None:
             payload = {"tenant_slug": tenant_slug, "port": port, "redis_db": redis_db}
             if instance_slug is not None:
@@ -249,8 +256,9 @@ class DockerProvisioner:
                 payload["secret_key"] = secret_key
             if admin_password is not None:
                 payload["admin_password"] = admin_password
+            if instance_id is not None:
+                payload["instance_id"] = instance_id
             return self._call_agent("provision", payload)
-        production = self._is_production()
         secret_env_file = self._tenant_secret_env_file(resource_slug)
         if production:
             if not secret_env_file.is_file():
@@ -263,7 +271,7 @@ class DockerProvisioner:
                 pass
             else:
                 raise RuntimeError("Production tenant secret env file must be outside the generated tenant directory")
-            self._validate_production_secret_env_file(secret_env_file)
+            self._validate_production_secret_env_file(secret_env_file, expected_instance_id=instance_id)
             if not admin_password:
                 raise RuntimeError("Production provisioning requires an explicit Superset admin password")
         log.info(f"Provisioning tenant '{tenant_slug}' as resource '{resource_slug}' on port {port}, redis db {redis_db}")
@@ -287,6 +295,7 @@ class DockerProvisioner:
         template_vars = {
             "tenant_slug": tenant_slug,
             "instance_slug": resource_slug,
+            "instance_id": instance_id,
             "production": production,
             "tenant_secret_env_file": str(secret_env_file),
             "tenant_slug_under": tenant_slug.replace("-", "_"),

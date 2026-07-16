@@ -20,6 +20,7 @@ def test_validate_request_allows_only_bounded_operations_and_slugs():
             "payload": {
                 "tenant_slug": "tenant-a",
                 "instance_slug": "tenant-a-7",
+                "instance_id": 42,
                 "port": 8090,
                 "redis_db": 2,
                 "admin_password": "one-time-password",
@@ -29,6 +30,14 @@ def test_validate_request_allows_only_bounded_operations_and_slugs():
 
     assert operation == "provision"
     assert payload["instance_slug"] == "tenant-a-7"
+    assert payload["instance_id"] == 42
+    with pytest.raises(ValueError, match="instance_id is invalid"):
+        validate_request(
+            {
+                "operation": "provision",
+                "payload": {"tenant_slug": "tenant-a", "instance_id": 0, "port": 8090, "redis_db": 2},
+            }
+        )
     with pytest.raises(ValueError, match="resource_slug"):
         validate_request({"operation": "status", "payload": {"resource_slug": "../host"}})
     with pytest.raises(ValueError, match="operation"):
@@ -47,6 +56,7 @@ def test_agent_socket_requires_bearer_token_and_dispatches_without_docker_access
         result = client.provision(
             tenant_slug="tenant-a",
             instance_slug="tenant-a-7",
+            instance_id=42,
             port=8090,
             redis_db=2,
             admin_password="one-time-password",
@@ -55,6 +65,7 @@ def test_agent_socket_requires_bearer_token_and_dispatches_without_docker_access
         provisioner.provision.assert_called_once_with(
             tenant_slug="tenant-a",
             instance_slug="tenant-a-7",
+            instance_id=42,
             port=8090,
             redis_db=2,
             admin_password="one-time-password",
@@ -98,7 +109,7 @@ def test_production_docker_provisioner_delegates_all_container_operations(monkey
 
     provisioner = docker_provisioner.DockerProvisioner(template_dir=tmp_path)
 
-    assert provisioner.provision(tenant_slug="tenant-a", port=8090, redis_db=2) == {"operation": "provision"}
+    assert provisioner.provision(tenant_slug="tenant-a", port=8090, redis_db=2, instance_id=42) == {"operation": "provision"}
     provisioner.start("tenant-a-7")
     provisioner.stop("tenant-a-7")
     provisioner.deprovision("tenant-a-7")
@@ -111,6 +122,7 @@ def test_production_docker_provisioner_delegates_all_container_operations(monkey
         "deprovision",
         "status",
     ]
+    assert agent.call.call_args_list[0].args[1]["instance_id"] == 42
 
 
 def test_production_docker_provisioner_fails_closed_without_agent(monkeypatch, tmp_path):

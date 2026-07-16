@@ -27,7 +27,7 @@ variables, image layers, and generated tenant directories are not secret stores.
 | `CONTROL_PLANE_JWT_ISSUER` | No | Required JWT `iss` claim. | Required in production and must match the identity provider configuration. |
 | `CONTROL_PLANE_JWT_AUDIENCE` | No | Required JWT `aud` value for control-plane access. | Required in production; reject tokens minted for another service. |
 | `CONTROL_PLANE_SERVICE_JWT_KEYS` | Yes | Separate comma-separated `key-id:secret` HS256 key ring for service-only bearer tokens. | Required in production; never reuse the human JWT key ring. |
-| `CONTROL_PLANE_SERVICE_API_KEY` | Yes | Legacy service API-key compatibility shim. | Development-only; production service routes reject this header and require a signed service bearer token. |
+| `CONTROL_PLANE_SERVICE_API_KEY` | Yes | Legacy service API-key compatibility shim. | Leave unset in production; service routes require a registered, signed service bearer token instead. |
 | `CONTROL_PLANE_SERVICE_JWT_ISSUER` | No | Required service-token `iss` claim. | Required in production and must match the service identity issuer. |
 | `CONTROL_PLANE_SERVICE_JWT_AUDIENCE` | No | Required service-token `aud` value. | Defaults to `control-plane-service`; service callers must also send `tenant_slug` and positive integer `instance_id` claims. |
 | `CONTROL_PLANE_SERVICE_TOKEN_TTL_SECONDS` | No | Lifetime of newly issued per-instance service bearer tokens. | Defaults to `900`; production rejects values over one hour. Keep the first `CONTROL_PLANE_SERVICE_JWT_KEYS` entry as the active signing key and retain prior entries during rollover. |
