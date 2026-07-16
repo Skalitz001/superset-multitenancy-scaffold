@@ -43,6 +43,19 @@ attempting to reproduce them with custom scripts.
 - Central logging, metrics, tracing, alerting, and backups live outside the Docker host.
 - Production images and Compose files are immutable release artifacts identified by digest and source revision.
 
+## Request Identity and Rate Limits
+
+The control-plane middleware keys its high-cost route limits by the direct network
+peer by default. If that peer belongs to TRUSTED_PROXY_CIDRS, it walks
+X-Forwarded-For from right to left and uses the first address outside those
+trusted proxy networks. Forwarded headers from an untrusted peer are ignored.
+
+These limits are process-local safety controls. Keep equivalent shared limits at
+the public reverse proxy or in a shared rate-limit store when running multiple
+workers or replicas; otherwise each process has a separate counter. Keep the
+trusted CIDR list limited to the actual ingress proxies and test it after every
+routing or network change.
+
 ## Docker Production Acceptance Boundary
 
 Production Docker is not approved until the hardened bundle passes a staging

@@ -11,7 +11,7 @@ variables, image layers, and generated tenant directories are not secret stores.
 | --- | --- | --- | --- |
 | `APP_ENV` | No | Runtime mode. | Use `production` or `prod` for production. |
 | `MAX_REQUEST_BODY_BYTES` | No | Maximum declared or streamed HTTP request body size. | Defaults to `1048576` (1 MiB); set the reverse proxy to the same or a lower limit. |
-| `RATE_LIMIT_WINDOW_SECONDS` | No | Fixed window used by production process-local rate limits. | Defaults to `60`; keep aligned with the external proxy policy. |
+| `RATE_LIMIT_WINDOW_SECONDS` | No | Fixed window used by production process-local rate limits; source buckets use the direct peer unless a trusted proxy supplies a client chain. | Defaults to `60`; keep aligned with the external proxy policy. |
 | `RATE_LIMIT_AUTH_REQUESTS` | No | Authentication/probe requests allowed per source per window. | Defaults to `20`; apply a stricter shared edge limit for internet-facing traffic. |
 | `RATE_LIMIT_CREDENTIALS_REQUESTS` | No | Credential issue/launch requests allowed per source per window. | Defaults to `10`; tune from measured operator workflows. |
 | `RATE_LIMIT_PROVISIONING_REQUESTS` | No | Provisioning requests allowed per source per window. | Defaults to `5`; keep low because provisioning is resource-intensive. |
@@ -39,7 +39,7 @@ variables, image layers, and generated tenant directories are not secret stores.
 | `VAULT_TIMEOUT_SECONDS` | No | Vault client request timeout. | Defaults to `5`; keep bounded. |
 | `LOG_LEVEL` | No | Application log level. | Prefer `INFO`; use structured stdout collection. |
 | `LOG_DIR` | No | Local file log directory. | Prefer stdout in containers; file logs are local-dev only. |
-| `TRUSTED_PROXY_CIDRS` | No | CIDR networks whose direct peers may supply forwarded client addresses. | Required in production; keep limited to the reverse-proxy network. |
+| `TRUSTED_PROXY_CIDRS` | No | CIDR networks whose direct peers may supply forwarded client addresses for request identity and rate-limit buckets. | Required in production; list only the reverse-proxy networks and verify the list whenever ingress topology changes. |
 | `ALLOWED_DATA_SOURCE_HOSTS` | No | Comma-separated host allowlist for Superset data-source creation. | Set explicitly for production data-source egress policy; startup rejects missing values and DNS resolution fails closed before Superset receives the URI. |
 | `ALLOWED_SUPERSET_HOSTS` | No | Exact hosts or leading-wildcard suffixes allowed for outbound Superset calls. | Required in production, for example `*.superset.example.com`. |
 | `ALLOWED_PRIVATE_SUPERSET_HOSTS` | No | Allowed-host patterns that may resolve to private or loopback addresses. | Keep empty unless private internal Superset routing is intentional and protected by egress policy. |
@@ -83,7 +83,7 @@ until startup validation and deployment templates consume them.
 | --- | --- | --- |
 | `CONTROL_PLANE_EXTERNAL_URL` | No | Canonical TLS URL used by operators and generated links. |
 | `CONTROL_PLANE_INTERNAL_URL` | No | Internal service URL reachable only from approved management networks. |
-| `TRUSTED_PROXY_CIDRS` | No | Networks allowed to supply forwarded client and scheme headers. |
+| `TRUSTED_PROXY_CIDRS` | No | Networks allowed to supply forwarded client and scheme headers, including rate-limit source identity. |
 | `PROVISIONING_AGENT_URL` | No | Internal endpoint for the restricted Docker provisioning agent. |
 | `PROVISIONING_AGENT_CREDENTIAL_REF` | Yes | Reference to an audience-bound agent credential. |
 | `TENANT_RUNTIME_ROOT` | No | Dedicated host path for generated non-secret runtime state, outside the source checkout. |

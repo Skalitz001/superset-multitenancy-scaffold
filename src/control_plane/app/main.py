@@ -41,6 +41,7 @@ app.add_middleware(
     RequestRateLimitMiddleware,
     enabled=settings.app_env.lower() in {"prod", "production"},
     window_seconds=settings.rate_limit_window_seconds,
+    trusted_proxy_cidrs=settings.trusted_proxy_cidrs,
     limits={
         "auth": settings.rate_limit_auth_requests,
         "credentials": settings.rate_limit_credentials_requests,
