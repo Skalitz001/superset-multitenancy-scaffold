@@ -41,7 +41,9 @@ open items before external production exposure.
   access revocation.
 - Superset roles and users are a tenant-local projection. Synchronization must
   be retryable and must remove access when the control-plane assignment is
-  revoked; direct FAB-table writes remain a migration risk until replaced.
+  revoked; final-role removal now creates a durable worker event that disables
+  the external user, while direct FAB-table writes remain a migration risk until
+  replaced.
 - Superset metadata databases are authoritative for tenant-local dashboards,
   datasets, charts, and Superset configuration state. The control plane stores
   references and policy metadata, not tenant metadata contents.
@@ -63,6 +65,7 @@ open items before external production exposure.
 | --- | --- | --- |
 | Browser impersonates an actor by changing a header | Active-state and scope checks; constant-time service-key comparison | Replace transition headers with OIDC/SAML sessions, CSRF protection, and service-auth separation |
 | Service token is replayed by another tenant instance | Security context requires matching tenant and registered `provisioning`/`active` instance claims | Automate per-instance issuance, rotation, delivery, and revocation |
+| Control-plane access removal leaves an external Superset account active | Final-role deletion atomically queues a password-free, per-instance revoke event; the worker rechecks restored roles and records an audit event | Add equivalent automatic hooks for user-status and tenant-status transitions, plus staging failure/retry drills |
 | Tenant reads another tenant's metadata or secrets | Tenant-scoped queries, dedicated production env files, secret deletion tests | Add concurrent cross-tenant integration tests and per-tenant network/database enforcement |
 | Internet request reaches Docker daemon | Production bundle has no Docker socket and isolates the control-plane network | Deploy and test the restricted provisioning agent/socket proxy |
 | SSRF reaches control-plane or cloud metadata services | Host allowlists, private/link-local/metadata rejection, DNS resolution checks | Enforce matching host/network egress policy on the Docker host |
@@ -113,4 +116,4 @@ rollback decision before promotion.
 The platform owner must approve the isolation model, capacity envelope, RPO/RTO,
 and scheduler triggers. The security owner must approve the identity boundary,
 provisioning-agent design, and residual shared-host risk. Until those approvals
-and staging evidence exist, checklist items in this record remain `[~]`.
+and staging evidence exist, the controls in this record remain pending approval.

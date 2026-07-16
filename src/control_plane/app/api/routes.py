@@ -88,6 +88,8 @@ ALLOWED_DATA_SOURCE_SCHEMES = {
 }
 
 PROVISIONING_ALLOCATOR_LOCK_KEY = 0x5355504552534554
+SUPERSET_ACCESS_REVOCATION_EVENT_TYPE = "superset.access_revocation_requested"
+SUPERSET_ACCESS_REVOCATION_AGGREGATE_TYPE = "superset_instance_user"
 
 
 def require_non_production_route() -> None:
@@ -263,6 +265,68 @@ def _delete_user_instance_secrets(db: Session, *, tenant_id: int, user_id: int) 
             db.delete(secret)
             removed += 1
     return removed
+
+
+def _queue_superset_access_revocations(
+    db: Session,
+    *,
+    tenant_id: int,
+    user_id: int,
+    actor_user_id: int,
+    revocation_key: str,
+) -> list[int]:
+    """Queue one durable revoke operation for each non-deleted tenant instance.
+
+    The event contains identity and secret-reference metadata only.  The admin
+    password remains in the managed secret store and is loaded by the worker at
+    execution time.
+    """
+    user = db.get(User, user_id)
+    if not user:
+        return []
+
+    instances = (
+        db.query(SupersetInstance)
+        .filter(
+            SupersetInstance.tenant_id == tenant_id,
+            SupersetInstance.status != Status.deleted,
+        )
+        .order_by(SupersetInstance.id)
+        .all()
+    )
+    event_ids: list[int] = []
+    for instance in instances:
+        admin_secret = (
+            db.query(Secret)
+            .filter(
+                Secret.target_type == "superset_instance",
+                Secret.target_id == str(instance.id),
+                Secret.name == "superset_admin_credentials",
+            )
+            .order_by(Secret.rotated_at.desc().nullslast(), Secret.created_at.desc())
+            .first()
+        )
+        event = OutboxEvent(
+            event_type=SUPERSET_ACCESS_REVOCATION_EVENT_TYPE,
+            aggregate_type=SUPERSET_ACCESS_REVOCATION_AGGREGATE_TYPE,
+            aggregate_id=f"{instance.id}:{user_id}:{revocation_key}",
+            tenant_id=tenant_id,
+            actor_user_id=actor_user_id,
+            payload_json=json.dumps(
+                {
+                    "instance_id": instance.id,
+                    "tenant_id": tenant_id,
+                    "user_id": user_id,
+                    "user_email": user.email,
+                    "admin_secret_id": admin_secret.id if admin_secret else None,
+                },
+                sort_keys=True,
+            ),
+        )
+        db.add(event)
+        db.flush()
+        event_ids.append(event.id)
+    return event_ids
 
 
 def _require_instance_context(
@@ -986,7 +1050,15 @@ def delete_role_assignment(assignment_id: int, db: Session = Depends(get_db), ac
         .count()
     )
     removed_user_secrets = 0
+    revocation_event_ids: list[int] = []
     if remaining_assignments == 0:
+        revocation_event_ids = _queue_superset_access_revocations(
+            db,
+            tenant_id=assignment.tenant_id,
+            user_id=assignment.user_id,
+            actor_user_id=actor.user_id,
+            revocation_key=str(assignment.id),
+        )
         removed_user_secrets = _delete_user_instance_secrets(
             db, tenant_id=assignment.tenant_id, user_id=assignment.user_id
         )
@@ -995,6 +1067,7 @@ def delete_role_assignment(assignment_id: int, db: Session = Depends(get_db), ac
         "tenant_id": assignment.tenant_id,
         "role_id": assignment.role_id,
         "removed_superset_credentials": removed_user_secrets,
+        "superset_revocation_event_ids": revocation_event_ids,
     }
     db.delete(assignment)
     db.flush()
@@ -2248,6 +2321,137 @@ def _dispatch_provisioning_outbox_event(event_id: int, task_kwargs: dict) -> Non
         raise
     _mark_provisioning_outbox_event(event_id, status="processed", processed=True)
 
+
+class _ManualOutboxRetryRequired(Exception):
+    """An outbox event needs operator input before it can be replayed."""
+
+
+def _superset_access_revocation_task_kwargs(payload: dict) -> dict:
+    required = ("instance_id", "tenant_id", "user_id", "user_email")
+    if any(key not in payload for key in required):
+        raise ValueError("Superset access revocation payload is incomplete")
+    return {
+        "instance_id": int(payload["instance_id"]),
+        "tenant_id": int(payload["tenant_id"]),
+        "user_id": int(payload["user_id"]),
+        "user_email": str(payload["user_email"]),
+        "admin_secret_id": int(payload["admin_secret_id"]) if payload.get("admin_secret_id") else None,
+    }
+
+
+def _execute_superset_access_revocation(event_id: int, task_kwargs: dict) -> None:
+    db = SessionLocal()
+    try:
+        instance = db.get(SupersetInstance, task_kwargs["instance_id"])
+        user = db.get(User, task_kwargs["user_id"])
+        if not instance or not user or instance.status == Status.deleted:
+            return
+        if instance.tenant_id != task_kwargs["tenant_id"]:
+            raise _ManualOutboxRetryRequired(
+                "Superset access revocation event is outside the instance tenant scope"
+            )
+
+        # A revoke event may be delivered after an operator restores a role.
+        # Reconcile desired control-plane state before making the destructive
+        # external call.
+        if (
+            db.query(UserTenantRole)
+            .filter(
+                UserTenantRole.user_id == user.id,
+                UserTenantRole.tenant_id == instance.tenant_id,
+            )
+            .first()
+            is not None
+        ):
+            return
+
+        admin_secret = (
+            db.query(Secret)
+            .filter(
+                Secret.target_type == "superset_instance",
+                Secret.target_id == str(instance.id),
+                Secret.name == "superset_admin_credentials",
+            )
+            .order_by(Secret.rotated_at.desc().nullslast(), Secret.created_at.desc())
+            .first()
+        )
+        if admin_secret is None:
+            raise _ManualOutboxRetryRequired(
+                "Superset access revocation has no saved instance-admin credential"
+            )
+        credentials = load_superset_admin_secret(
+            db,
+            secret_id=admin_secret.id,
+            instance=instance,
+        )
+        revoke_result = revoke_superset_user_access(
+            instance=instance,
+            user_email=user.email,
+            user_username=None,
+            admin_username=credentials.username,
+            admin_password=credentials.password,
+            admin_provider=credentials.provider,
+        )
+        record_audit_event(
+            db,
+            action="superset.user_revoked_automatically",
+            target_type="superset_user",
+            target_id=revoke_result["superset_user_id"] or str(user.id),
+            actor_user_id=None,
+            tenant_id=instance.tenant_id,
+            payload={
+                "control_plane_user_id": user.id,
+                "instance_id": instance.id,
+                "outbox_event_id": event_id,
+                "disabled": revoke_result["disabled"],
+                "revoked_role_ids": revoke_result["revoked_role_ids"],
+            },
+            commit=False,
+        )
+        db.commit()
+    finally:
+        db.close()
+
+
+def _dispatch_superset_access_revocation_outbox_event(event_id: int, task_kwargs: dict) -> None:
+    db = SessionLocal()
+    try:
+        claimed = (
+            db.query(OutboxEvent)
+            .filter(OutboxEvent.id == event_id, OutboxEvent.status == "pending")
+            .update(
+                {
+                    OutboxEvent.status: "processing",
+                    OutboxEvent.attempt_count: OutboxEvent.attempt_count + 1,
+                    OutboxEvent.available_at: utc_now(),
+                    OutboxEvent.last_error: None,
+                },
+                synchronize_session=False,
+            )
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+    if not claimed:
+        return
+    try:
+        _execute_superset_access_revocation(event_id, task_kwargs)
+    except _ManualOutboxRetryRequired as exc:
+        _mark_provisioning_outbox_event(
+            event_id,
+            status="manual_retry_required",
+            last_error=str(exc),
+        )
+        return
+    except Exception as exc:
+        _mark_provisioning_outbox_event(event_id, status="pending", last_error=str(exc))
+        raise
+    _mark_provisioning_outbox_event(event_id, status="processed", processed=True)
+
+
 PROVISIONING_OUTBOX_LEASE_SECONDS = 900
 PROVISIONING_OUTBOX_BATCH_SIZE = 10
 
@@ -2275,7 +2479,7 @@ def _provisioning_outbox_task_kwargs(payload: dict) -> dict:
 
 
 def dispatch_pending_provisioning_outbox_events(db: Session, *, now=None, limit: int = PROVISIONING_OUTBOX_BATCH_SIZE) -> int:
-    """Replay durable provisioning events without putting plaintext credentials in the outbox."""
+    """Replay durable control-plane events without plaintext credentials in the outbox."""
     now = now or utc_now()
     limit = max(1, min(limit, 100))
     stale_before = now - timedelta(seconds=PROVISIONING_OUTBOX_LEASE_SECONDS)
@@ -2303,17 +2507,24 @@ def dispatch_pending_provisioning_outbox_events(db: Session, *, now=None, limit:
     for event in events:
         try:
             payload = json.loads(event.payload_json)
-            task_kwargs = _provisioning_outbox_task_kwargs(payload)
+            if event.event_type == "instance.provision_requested":
+                task_kwargs = _provisioning_outbox_task_kwargs(payload)
+                dispatcher = _dispatch_provisioning_outbox_event
+            elif event.event_type == SUPERSET_ACCESS_REVOCATION_EVENT_TYPE:
+                task_kwargs = _superset_access_revocation_task_kwargs(payload)
+                dispatcher = _dispatch_superset_access_revocation_outbox_event
+            else:
+                raise ValueError(f"Unsupported outbox event type: {event.event_type}")
         except (TypeError, ValueError, json.JSONDecodeError):
             event.status = "manual_retry_required"
-            event.last_error = "Provisioning outbox event cannot be replayed without operator input"
+            event.last_error = "Outbox event cannot be replayed without operator input"
             db.commit()
             continue
         db.commit()
         try:
-            _dispatch_provisioning_outbox_event(event.id, task_kwargs)
+            dispatcher(event.id, task_kwargs)
         except Exception:
-            log.warning("provisioning_outbox_replay_failed", extra={"event_id": event.id})
+            log.warning("control_plane_outbox_replay_failed", extra={"event_id": event.id})
         else:
             dispatched += 1
     return dispatched

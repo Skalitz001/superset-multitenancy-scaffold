@@ -157,4 +157,4 @@ the evidence has been exported and retention requirements are satisfied.
 - Preserve the original database and audit trail until the incident owner
   approves promotion or rollback.
 - After recovery, record actual RPO/RTO, missing controls, and follow-up owners;
-  a drill that cannot produce this evidence does not satisfy the checklist.
+  a drill that cannot produce this evidence does not satisfy the recovery-evidence requirement.

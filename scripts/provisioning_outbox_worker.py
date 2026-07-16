@@ -19,7 +19,7 @@ def run_once(*, limit: int = 10) -> int:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Replay durable control-plane provisioning outbox events.")
+    parser = argparse.ArgumentParser(description="Replay durable control-plane outbox events.")
     parser.add_argument(
         "--interval-seconds",
         type=float,

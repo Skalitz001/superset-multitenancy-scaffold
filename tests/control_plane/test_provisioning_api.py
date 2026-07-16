@@ -778,6 +778,14 @@ def test_final_role_deletion_removes_only_tenant_user_credentials():
     instance = SupersetInstance(tenant_id=tenant_id, url="http://localhost:8089", status=Status.active)
     db.add_all([user, first_role, second_role, instance])
     db.commit()
+    admin_secret = store_superset_admin_secret(
+        db,
+        instance=instance,
+        username="admin",
+        password="admin-password",
+        provider="db",
+        actor_user_id=actor_id,
+    )
     first_assignment = UserTenantRole(
         user_id=user.id, tenant_id=tenant_id, role_id=first_role.id, assigned_by=actor_id
     )
@@ -807,6 +815,11 @@ def test_final_role_deletion_removes_only_tenant_user_credentials():
     )
     assert second_response.status_code == 200
     assert db.get(Secret, credential.id) is None
+    events = db.query(OutboxEvent).filter_by(event_type=routes.SUPERSET_ACCESS_REVOCATION_EVENT_TYPE).all()
+    assert len(events) == 1
+    event_payload = json.loads(events[0].payload_json)
+    assert event_payload["admin_secret_id"] == admin_secret.id
+    assert "admin-password" not in events[0].payload_json
 
 
 def test_delete_role_assignment_removes_assignment_and_audits():
@@ -828,6 +841,89 @@ def test_delete_role_assignment_removes_assignment_and_audits():
     assert response.status_code == 200
     assert response.json() == {"id": assignment_id, "deleted": True}
     assert db.get(UserTenantRole, assignment_id) is None
+
+
+
+def _create_final_role_revocation_event(*, with_admin_secret: bool = True):
+    client, db, actor_id, tenant_id = build_client()
+    user = User(email="queued-revoke@example.local", display_name="Queued Revoke")
+    role = PlatformRole(name="Queued Revoke User", description="", level_rank=10)
+    instance = SupersetInstance(tenant_id=tenant_id, url="http://localhost:8089", status=Status.active)
+    db.add_all([user, role, instance])
+    db.commit()
+    if with_admin_secret:
+        store_superset_admin_secret(
+            db,
+            instance=instance,
+            username="admin",
+            password="admin-password",
+            provider="db",
+            actor_user_id=actor_id,
+        )
+    assignment = UserTenantRole(
+        user_id=user.id, tenant_id=tenant_id, role_id=role.id, assigned_by=actor_id
+    )
+    db.add(assignment)
+    db.commit()
+    response = client.delete(
+        f"/api/v1/role-assignments/{assignment.id}",
+        headers=auth_headers(actor_id),
+    )
+    assert response.status_code == 200
+    event = db.query(OutboxEvent).filter_by(
+        event_type=routes.SUPERSET_ACCESS_REVOCATION_EVENT_TYPE,
+    ).one()
+    return db, event, instance, user, role, actor_id
+
+
+@mock.patch("src.control_plane.app.api.routes.revoke_superset_user_access")
+def test_superset_access_revocation_outbox_disables_user(mock_revoke):
+    db, event, instance, user, _role, _actor_id = _create_final_role_revocation_event()
+    event_id = event.id
+    user_email = user.email
+    mock_revoke.return_value = {
+        "superset_user_id": 44,
+        "disabled": True,
+        "revoked_role_ids": [2, 9],
+    }
+
+    with mock.patch.object(routes, "SessionLocal", return_value=db):
+        assert routes.dispatch_pending_provisioning_outbox_events(db) == 1
+
+    assert db.get(OutboxEvent, event_id).status == "processed"
+    call = mock_revoke.call_args.kwargs
+    assert call["instance"] is not None
+    assert call["user_email"] == user_email
+    assert call["admin_username"] == "admin"
+    assert call["admin_password"] == "admin-password"
+    audit = db.query(AuditEvent).filter_by(action="superset.user_revoked_automatically").one()
+    assert json.loads(audit.payload_json)["outbox_event_id"] == event_id
+
+
+@mock.patch("src.control_plane.app.api.routes.revoke_superset_user_access")
+def test_superset_access_revocation_skips_regranted_user(mock_revoke):
+    db, event, _instance, user, role, actor_id = _create_final_role_revocation_event()
+    event_id = event.id
+    db.add(UserTenantRole(user_id=user.id, tenant_id=event.tenant_id, role_id=role.id, assigned_by=actor_id))
+    db.commit()
+
+    with mock.patch.object(routes, "SessionLocal", return_value=db):
+        assert routes.dispatch_pending_provisioning_outbox_events(db) == 1
+
+    mock_revoke.assert_not_called()
+    assert db.get(OutboxEvent, event_id).status == "processed"
+
+
+def test_superset_access_revocation_without_admin_secret_requires_manual_retry():
+    db, event, _instance, _user, _role, _actor_id = _create_final_role_revocation_event(with_admin_secret=False)
+    event_id = event.id
+
+    with mock.patch.object(routes, "SessionLocal", return_value=db):
+        assert routes.dispatch_pending_provisioning_outbox_events(db) == 1
+
+    persisted = db.get(OutboxEvent, event_id)
+    assert persisted.status == "manual_retry_required"
+    assert "no saved instance-admin credential" in persisted.last_error
 
 
 @mock.patch("src.control_plane.app.api.routes.DockerProvisioner")

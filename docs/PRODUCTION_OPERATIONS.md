@@ -45,11 +45,11 @@ attempting to reproduce them with custom scripts.
 
 ## Docker Production Acceptance Boundary
 
-Production Docker is not approved until Item 17 of the readiness checklist is
-complete and a staging drill demonstrates tenant provisioning, access,
-suspension, backup, full-host rebuild, restore, and deprovisioning. The deployment
-decision must record maximum tenant density, maintenance expectations, host-loss
-RPO/RTO, and the trigger for adopting an orchestrator.
+Production Docker is not approved until the hardened bundle passes a staging
+acceptance drill covering tenant provisioning, access, suspension, backup,
+full-host rebuild, restore, and deprovisioning. The deployment decision must
+record maximum tenant density, maintenance expectations, host-loss RPO/RTO, and
+the trigger for adopting an orchestrator.
 
 The repository's reference artifact is [the hardened Docker production bundle](../infra/docker/production/README.md). It runs the control plane and TLS proxy only; PostgreSQL, Redis, Vault, backups, and tenant metadata remain external managed state.
 
@@ -74,7 +74,18 @@ Production provisioning is enqueue-only: the ASGI process commits the request an
 PYTHONPATH=. python scripts/provisioning_outbox_worker.py --interval-seconds 5
 ```
 
-Use `--once` for a controlled polling pass during maintenance or recovery. Event claims are atomic, stale processing leases are requeued, and plaintext credentials are loaded only from encrypted pending-secret references. The current worker invokes the repository Docker provisioner; replacing that access with a narrowly scoped provisioning agent remains a deployment prerequisite.
+Use `--once` for a controlled polling pass during maintenance or recovery. Event claims are atomic, stale processing leases are requeued, and plaintext credentials are loaded only from encrypted pending-secret references. The same worker also delivers final-role Superset access-revocation events. If an instance has no saved admin credential, the event is marked `manual_retry_required` instead of guessing or placing a password in the outbox. The current worker invokes the repository Docker provisioner; replacing that access with a narrowly scoped provisioning agent remains a deployment prerequisite.
+
+## Superset Access Revocation
+
+When a user's final role assignment for a tenant is removed, the control-plane
+transaction deletes the control-plane-held user credential secrets and records a
+password-free outbox event for every non-deleted Superset instance in that
+tenant. The internal worker loads the current instance-admin credential from the
+managed secret backend, disables the matching Superset user, removes its roles,
+and writes an audit event. Before the external call it rechecks whether a role
+was restored; restored access cancels the stale revoke event. Missing admin
+credentials are retained as an explicit manual-retry condition for operators.
 
 ## Tenant Lifecycle Workflows
 
