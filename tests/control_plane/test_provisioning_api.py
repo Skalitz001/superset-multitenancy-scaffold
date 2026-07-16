@@ -68,6 +68,58 @@ def test_postgresql_provisioning_allocator_uses_transaction_lock():
     assert "pg_advisory_xact_lock" in str(db.execute.call_args.args[0])
 
 
+def test_provision_instance_fails_closed_when_tenant_capacity_is_exhausted(monkeypatch):
+    client, db, actor_id, tenant_id = build_client()
+    db.add(
+        SupersetInstance(
+            tenant_id=tenant_id,
+            url="http://localhost:8089",
+            status=Status.active,
+            allocated_port=8089,
+            allocated_redis_db=1,
+        )
+    )
+    db.commit()
+    monkeypatch.setattr(
+        routes,
+        "get_settings",
+        lambda: SimpleNamespace(app_env="development", max_tenant_instances=1),
+    )
+
+    response = client.post(
+        "/api/v1/instances/provision",
+        headers=auth_headers(actor_id),
+        json={"tenant_id": tenant_id},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Tenant capacity is exhausted"
+    assert db.query(SupersetInstance).count() == 1
+
+
+def test_redis_namespace_allocator_fails_closed_when_all_namespaces_are_occupied():
+    _client, db, _actor_id, tenant_id = build_client()
+    db.add_all(
+        [
+            SupersetInstance(
+                tenant_id=tenant_id,
+                url=f"http://localhost:{9000 + redis_db}",
+                status=Status.active,
+                allocated_port=9000 + redis_db,
+                allocated_redis_db=redis_db,
+            )
+            for redis_db in range(routes.TENANT_REDIS_DB_MIN, routes.TENANT_REDIS_DB_MAX + 1)
+        ]
+    )
+    db.commit()
+
+    with pytest.raises(HTTPException) as exc_info:
+        routes._allocate_redis_db(db)
+
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.detail == "Redis namespace capacity is exhausted"
+
+
 @mock.patch("src.control_plane.app.api.routes.DockerProvisioner")
 @mock.patch("src.control_plane.app.api.routes.store_superset_admin_secret")
 def test_provision_instance_success(mock_store_secret, mock_docker_provisioner_class, tmp_path):

@@ -88,6 +88,9 @@ current capacity:
 
 - One host, one control-plane replica, and at most 10 active tenant web/worker
   service groups until measured load tests establish a higher density.
+- The control plane enforces MAX_TENANT_INSTANCES and fails closed when Redis
+  namespace allocation is exhausted; these are placement guards, not proof that
+  the host is safe beyond measured CPU, memory, disk, and network envelopes.
 - Reserve 30 percent of host CPU, memory, and disk for Docker, PostgreSQL/Redis
   client burst, migrations, and incident response. Stop placement before that
   reserve is consumed.

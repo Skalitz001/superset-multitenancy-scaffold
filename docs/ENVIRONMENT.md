@@ -98,6 +98,7 @@ in production and consumed by the production Compose mount and worker path.
 | `TENANT_RUNTIME_ROOT` | No | Dedicated host path for generated non-secret runtime state, outside the source checkout. |
 | `TENANT_SUPERSET_IMAGE_DIGEST` | No | Immutable production Superset image digest. |
 | `TENANT_METADATA_CREDENTIAL_REF` | Yes | Per-tenant metadata database credential reference. |
+| `MAX_TENANT_INSTANCES` | No | Hard cap on non-deleted tenant Superset instances placed on this host; defaults to 10. |
 | `TENANT_REDIS_CREDENTIAL_REF` | Yes | Per-tenant Redis and Celery credential/routing reference. |
 | `SUPERSET_FRAME_ANCESTORS` | No | Explicit production embedding origins used by CSP. |
 

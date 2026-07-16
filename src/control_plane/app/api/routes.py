@@ -93,6 +93,8 @@ ALLOWED_DATA_SOURCE_SCHEMES = {
 }
 
 PROVISIONING_ALLOCATOR_LOCK_KEY = 0x5355504552534554
+TENANT_REDIS_DB_MIN = 1
+TENANT_REDIS_DB_MAX = 15
 SUPERSET_ACCESS_REVOCATION_EVENT_TYPE = "superset.access_revocation_requested"
 SUPERSET_ACCESS_REVOCATION_AGGREGATE_TYPE = "superset_instance_user"
 
@@ -2125,6 +2127,7 @@ def launch_superset_access(
             )
 
         _lock_provisioning_allocator(db)
+        _ensure_tenant_capacity(db, settings)
         port = payload.port
         if port is None:
             existing_instances = db.query(SupersetInstance).filter(SupersetInstance.status != Status.deleted).all()
@@ -2143,8 +2146,7 @@ def launch_superset_access(
 
         redis_db = payload.redis_db
         if redis_db is None:
-            used_dbs = _get_used_redis_dbs(db)
-            redis_db = next((idx for idx in range(1, 16) if idx not in used_dbs), 1)
+            redis_db = _allocate_redis_db(db)
 
         instance = SupersetInstance(
             tenant_id=tenant.id,
@@ -2482,6 +2484,23 @@ def prepare_local_superset_instance(payload: LocalProvisionPrepareRequest, db: S
         payload={"config_path": str(config_path), "metadata_db_ref": metadata_db_ref, "port": payload.port},
     )
     return instance
+
+
+def _ensure_tenant_capacity(db: Session, settings) -> None:
+    max_instances = getattr(settings, "max_tenant_instances", 10)
+    if isinstance(max_instances, bool) or not isinstance(max_instances, int) or max_instances < 1:
+        raise HTTPException(status_code=503, detail="Tenant capacity configuration is invalid")
+    allocated_instances = db.query(SupersetInstance).filter(SupersetInstance.status != Status.deleted).count()
+    if allocated_instances >= max_instances:
+        raise HTTPException(status_code=503, detail="Tenant capacity is exhausted")
+
+
+def _allocate_redis_db(db: Session) -> int:
+    used_dbs = _get_used_redis_dbs(db)
+    for redis_db in range(TENANT_REDIS_DB_MIN, TENANT_REDIS_DB_MAX + 1):
+        if redis_db not in used_dbs:
+            return redis_db
+    raise HTTPException(status_code=503, detail="Redis namespace capacity is exhausted")
 
 
 def _get_used_redis_dbs(db: Session) -> set[int]:
@@ -3079,6 +3098,7 @@ def provision_instance(
     had_existing = existing_for_tenant is not None
 
     _lock_provisioning_allocator(db)
+    _ensure_tenant_capacity(db, settings)
     # Port auto-allocation: if port is not provided, query existing active/provisioning/etc instances to find the next unused port starting from 8089.
     port = payload.port
     if port is None:
@@ -3098,16 +3118,10 @@ def provision_instance(
         while port in used_ports:
             port += 1
 
-    # Redis DB auto-allocation: if redis_db is not provided, auto-allocate the next database index (1-15).
+    # Redis namespace auto-allocation fails closed when all configured namespaces are occupied.
     redis_db = payload.redis_db
     if redis_db is None:
-        used_dbs = _get_used_redis_dbs(db)
-        for i in range(1, 16):
-            if i not in used_dbs:
-                redis_db = i
-                break
-        if redis_db is None:
-            redis_db = 1
+        redis_db = _allocate_redis_db(db)
 
     # Save a new SupersetInstance record with status Status.provisioning.
     instance = SupersetInstance(

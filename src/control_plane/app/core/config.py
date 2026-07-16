@@ -57,6 +57,7 @@ class Settings(BaseSettings):
     tenant_database_port: str = "5432"
     tenant_database_user: str = "superset"
     tenant_database_password: str = "superset"
+    max_tenant_instances: int = Field(default=10, ge=1, le=100000)
     tenant_secret_env_dir: str = "/run/control-plane/tenant-secrets"
     tenant_runtime_root: str = ""
     tenant_base_domain: str = ""

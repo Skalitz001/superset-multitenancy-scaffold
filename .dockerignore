@@ -7,4 +7,3 @@ logs
 sessions
 infra/docker/tenants
 docs
-!docs/PRODUCTION_READINESS_CHECKLIST.md

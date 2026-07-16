@@ -48,6 +48,21 @@ attempting to reproduce them with custom scripts.
 - Central logging, metrics, tracing, alerting, and backups live outside the Docker host.
 - Production images and Compose files are immutable release artifacts identified by digest and source revision.
 
+## Capacity Guardrails
+
+MAX_TENANT_INSTANCES defaults to 10 and should be set to the measured host
+envelope. Provisioning and launch-access auto-provisioning count all non-deleted
+tenant instances while holding the PostgreSQL allocator lock. They return HTTP
+503 when the configured ceiling is reached, including for suspended or
+in-progress allocations, so capacity pressure cannot create untracked
+placements.
+
+Automatic Redis namespace allocation uses databases 1 through 15 and returns
+HTTP 503 when every namespace is occupied; it never falls back to reusing DB 1.
+Deprovision or expand the managed Redis namespace capacity before retrying.
+Explicit Redis DB requests remain subject to the database uniqueness constraint
+and must still be reviewed against the tenant isolation policy.
+
 ## Request Identity and Rate Limits
 
 The control-plane middleware keys its high-cost route limits by the direct network
