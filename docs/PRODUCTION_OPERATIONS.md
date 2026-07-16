@@ -53,6 +53,19 @@ RPO/RTO, and the trigger for adopting an orchestrator.
 
 The repository's reference artifact is [the hardened Docker production bundle](../infra/docker/production/README.md). It runs the control plane and TLS proxy only; PostgreSQL, Redis, Vault, backups, and tenant metadata remain external managed state.
 
+## Superset Service Identity Boundary
+
+Production Superset callers use a signed service bearer token with the
+configured issuer and audience plus `tenant_slug` and positive integer
+`instance_id` claims. The security-context route returns tenant policy only
+when the claim matches the requested tenant and the registered instance belongs
+to that tenant in `provisioning` or `active` state. Suspended, disabled, deleted,
+unknown, or cross-tenant instances receive the same not-found response.
+
+The legacy service API-key header remains development-only. Per-instance token
+issuance, delivery, rotation, and revocation must be handled by the approved
+service identity system rather than embedded in Compose files.
+
 ## Durable Provisioning Worker
 
 Production provisioning is enqueue-only: the ASGI process commits the request and returns, and a dedicated internal worker reclaims and executes pending outbox events. Run the worker in the restricted provisioning-agent environment that has the approved Docker/agent access; do not add it to the public proxy process.

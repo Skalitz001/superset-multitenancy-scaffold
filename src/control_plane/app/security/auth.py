@@ -20,6 +20,7 @@ from src.control_plane.app.models.entities import RevokedSession, Status, User
 class ServiceIdentity:
     subject: str
     tenant_slug: str
+    instance_id: int
 
 
 
@@ -72,7 +73,11 @@ def require_service_api_key(
         if not isinstance(tenant_slug, str) or not tenant_slug.strip():
             record_auth_failure("missing_service_tenant_claim")
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Service token tenant claim is required")
-        return ServiceIdentity(subject=claims["sub"], tenant_slug=tenant_slug)
+        instance_id = claims.get("instance_id")
+        if isinstance(instance_id, bool) or not isinstance(instance_id, int) or instance_id <= 0:
+            record_auth_failure("missing_service_instance_claim")
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Service token instance claim is required")
+        return ServiceIdentity(subject=claims["sub"], tenant_slug=tenant_slug, instance_id=instance_id)
     if settings.app_env.lower() in {"prod", "production"}:
         record_auth_failure("legacy_service_api_key_disabled")
         raise HTTPException(

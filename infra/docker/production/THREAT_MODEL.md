@@ -54,7 +54,7 @@ open items before external production exposure.
 | --- | --- | --- |
 | Platform-only | Create root tenants, assign platform roles, rotate keys, deprovision hosts | Authenticated platform operator with explicit policy |
 | Tenant-admin | Manage users and instances within an allowed tenant scope | Authenticated tenant administrator with tenant claim and scope check |
-| Service-only | Read tenant security context, report health, exchange service credentials | Audience-bound service identity; no browser actor headers |
+| Service-only | Read tenant security context, report health, exchange service credentials | Audience-bound service identity with tenant and instance claims; no browser actor headers |
 | Local-development-only | Render local files, inspect containers, run dry runs, use host-gateway shortcuts | Development environment guard; unavailable in production |
 
 ## Threats, Controls, and Residual Risk
@@ -62,6 +62,7 @@ open items before external production exposure.
 | Threat | Current control/evidence | Residual action |
 | --- | --- | --- |
 | Browser impersonates an actor by changing a header | Active-state and scope checks; constant-time service-key comparison | Replace transition headers with OIDC/SAML sessions, CSRF protection, and service-auth separation |
+| Service token is replayed by another tenant instance | Security context requires matching tenant and registered `provisioning`/`active` instance claims | Automate per-instance issuance, rotation, delivery, and revocation |
 | Tenant reads another tenant's metadata or secrets | Tenant-scoped queries, dedicated production env files, secret deletion tests | Add concurrent cross-tenant integration tests and per-tenant network/database enforcement |
 | Internet request reaches Docker daemon | Production bundle has no Docker socket and isolates the control-plane network | Deploy and test the restricted provisioning agent/socket proxy |
 | SSRF reaches control-plane or cloud metadata services | Host allowlists, private/link-local/metadata rejection, DNS resolution checks | Enforce matching host/network egress policy on the Docker host |

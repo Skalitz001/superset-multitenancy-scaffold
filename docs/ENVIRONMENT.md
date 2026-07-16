@@ -29,7 +29,7 @@ variables, image layers, and generated tenant directories are not secret stores.
 | `CONTROL_PLANE_SERVICE_JWT_KEYS` | Yes | Separate comma-separated `key-id:secret` HS256 key ring for service-only bearer tokens. | Required in production; never reuse the human JWT key ring. |
 | `CONTROL_PLANE_SERVICE_API_KEY` | Yes | Legacy service API-key compatibility shim. | Development-only; production service routes reject this header and require a signed service bearer token. |
 | `CONTROL_PLANE_SERVICE_JWT_ISSUER` | No | Required service-token `iss` claim. | Required in production and must match the service identity issuer. |
-| `CONTROL_PLANE_SERVICE_JWT_AUDIENCE` | No | Required service-token `aud` value. | Defaults to `control-plane-service`; service callers must also send a tenant claim. |
+| `CONTROL_PLANE_SERVICE_JWT_AUDIENCE` | No | Required service-token `aud` value. | Defaults to `control-plane-service`; service callers must also send `tenant_slug` and positive integer `instance_id` claims. |
 | `SECRET_BACKEND` | No | Secret storage provider. | Must be `vault` in production; `local` is development/legacy-only. |
 | `SECRET_ENCRYPTION_KEY` | Yes | Development-only legacy encryption input. | Never use as the production secret store; migrate legacy rows before enabling Vault-only production. |
 | `VAULT_ADDR` | No | HTTPS address of the Vault server. | Required in production; query strings and fragments are rejected. |

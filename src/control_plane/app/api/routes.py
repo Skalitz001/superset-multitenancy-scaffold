@@ -1031,6 +1031,18 @@ def superset_security_context(tenant_slug: str, db: Session = Depends(get_db), s
     tenant = db.query(Tenant).filter(Tenant.slug == tenant_slug, Tenant.status == Status.active).first()
     if not tenant:
         raise HTTPException(status_code=404, detail="Tenant not found")
+    if isinstance(service_identity, ServiceIdentity):
+        instance = (
+            db.query(SupersetInstance)
+            .filter(
+                SupersetInstance.id == service_identity.instance_id,
+                SupersetInstance.tenant_id == tenant.id,
+                SupersetInstance.status.in_((Status.provisioning, Status.active)),
+            )
+            .first()
+        )
+        if not instance:
+            raise HTTPException(status_code=404, detail="Tenant not found")
     roles = db.query(PlatformRole).order_by(PlatformRole.level_rank.desc()).all()
     role_mappings = {
         role.name: {
