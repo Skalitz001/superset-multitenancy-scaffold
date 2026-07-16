@@ -5,6 +5,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from urllib.parse import urlsplit
 
+from src.control_plane.app.core.tenant_routing import (
+    normalize_tenant_base_domain,
+    validate_tenant_proxy_network,
+)
+
 
 IMMUTABLE_IMAGE_REFERENCE = re.compile(r"^[^@\s]+@sha256:[0-9a-f]{64}$")
 
@@ -54,6 +59,8 @@ class Settings(BaseSettings):
     tenant_database_password: str = "superset"
     tenant_secret_env_dir: str = "/run/control-plane/tenant-secrets"
     tenant_runtime_root: str = ""
+    tenant_base_domain: str = ""
+    tenant_proxy_network: str = ""
     tenant_redis_host: str = "superset-redis-1"
     tenant_redis_port: str = "6379"
     allowed_data_source_hosts: str = ""
@@ -166,6 +173,14 @@ class Settings(BaseSettings):
             character in self.tenant_runtime_root for character in "\r\n"
         ):
             failures.append("TENANT_RUNTIME_ROOT must be an absolute private path outside the source checkout")
+        try:
+            normalize_tenant_base_domain(self.tenant_base_domain)
+        except ValueError as exc:
+            failures.append(str(exc))
+        try:
+            validate_tenant_proxy_network(self.tenant_proxy_network)
+        except ValueError as exc:
+            failures.append(str(exc))
         try:
             ports = {int(value.strip()) for value in self.allowed_superset_ports.split(",") if value.strip()}
         except ValueError:

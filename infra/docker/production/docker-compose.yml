@@ -91,6 +91,8 @@ services:
     image: "${PROXY_IMAGE:?set an immutable Caddy image reference}"
     environment:
       CONTROL_PLANE_HOST: "${CONTROL_PLANE_HOST:?set the public control-plane hostname}"
+      TENANT_BASE_DOMAIN: "${TENANT_BASE_DOMAIN:?set the public tenant hostname base domain}"
+      TENANT_PROXY_NETWORK: "${TENANT_PROXY_NETWORK:?set the shared tenant proxy network}"
     depends_on:
       control-plane:
         condition: service_healthy
@@ -100,6 +102,7 @@ services:
     networks:
       - public
       - control-plane
+      - tenant-proxy
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -134,6 +137,9 @@ networks:
   control-plane:
     driver: bridge
     internal: true
+  tenant-proxy:
+    name: "${TENANT_PROXY_NETWORK:?set the shared tenant proxy network}"
+    external: true
 
 volumes:
   caddy_data:

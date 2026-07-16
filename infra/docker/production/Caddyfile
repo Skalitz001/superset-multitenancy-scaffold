@@ -2,3 +2,11 @@
     encode gzip
     reverse_proxy control-plane:8080
 }
+
+*.{$TENANT_BASE_DOMAIN} {
+    encode gzip
+    @tenant host_regexp tenant ^(?P<slug>[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.
+    reverse_proxy @tenant superset-{http.regexp.tenant.slug}:8088 {
+        header_up Host {http.request.host}
+    }
+}

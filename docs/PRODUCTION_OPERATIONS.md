@@ -40,7 +40,10 @@ attempting to reproduce them with custom scripts.
 - A restricted provisioning agent receives authenticated jobs from the control plane and owns narrowly scoped Docker operations.
 - Each tenant project has dedicated web and worker services, metadata credentials, Celery routing, volumes, and network policy.
 - The restricted provisioning agent writes generated tenant Compose/config artifacts under `TENANT_RUNTIME_ROOT`, a private host path outside the source checkout; the repository is never the production tenant runtime directory.
-- Production tenant Superset ports bind to `127.0.0.1` only; the TLS reverse proxy is the intended public entry point, so a tenant port must never be published directly on a host interface.
+- Production tenant Superset services publish no host ports. The TLS reverse proxy
+  reaches them through the private `TENANT_PROXY_NETWORK` network, and stable URLs
+  use `https://<instance-slug>.<TENANT_BASE_DOMAIN>`. A generated port is only
+  retained as legacy allocation metadata and is never external routing identity.
 - Redis, metadata databases, data sources, and the control-plane service API are reachable only through explicit internal or egress rules.
 - Central logging, metrics, tracing, alerting, and backups live outside the Docker host.
 - Production images and Compose files are immutable release artifacts identified by digest and source revision.
@@ -144,6 +147,20 @@ PYTHONPATH=. python scripts/provisioning_outbox_worker.py --interval-seconds 5 -
 ```
 
 Use `--once` for a controlled polling pass during maintenance or recovery. Event claims are atomic, stale processing leases are requeued, and plaintext credentials are loaded only from encrypted pending-secret references. The same worker also delivers final-role Superset access-revocation events. If an instance has no saved admin credential, the event is marked `manual_retry_required` instead of guessing or placing a password in the outbox. The worker delegates Docker operations through the authenticated Unix-socket agent; neither the worker nor public API process may have Docker socket access.
+
+## Stable Tenant Hostnames
+
+Production provisioning assigns each instance a stable hostname derived from its
+resource slug, for example `https://tenant-a-12.superset.example.com`. DNS should
+provide a wildcard record for the configured `TENANT_BASE_DOMAIN`. Caddy validates
+the hostname label and resolves the matching `superset-<instance-slug>` service on
+the private `TENANT_PROXY_NETWORK` network. The proxy is the only public entry
+point; tenant Compose services must not publish generated host ports.
+
+Keep the base domain and network name in the protected production environment
+contract. When an instance is replaced, its new resource slug intentionally gets a
+new hostname; do not reuse a deleted hostname until DNS, proxy, and tenant runtime
+state have been drained.
 
 ## Superset Access Revocation
 

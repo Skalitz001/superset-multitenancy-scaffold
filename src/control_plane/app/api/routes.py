@@ -18,6 +18,7 @@ from src.control_plane.app.core.alerting import emit_alert
 from src.control_plane.app.core.config import get_settings
 from src.control_plane.app.core.metrics import metrics_registry
 from src.control_plane.app.core.request_context import get_request_id, reset_request_id, set_request_id
+from src.control_plane.app.core.tenant_routing import build_tenant_url
 from src.control_plane.app.integrations.superset_client import SupersetClient, SupersetClientError, SupersetCredentials
 from src.control_plane.app.models.entities import InstanceHealthCheck, OutboxEvent, PlatformRole, RevokedSession, ProvisioningIdempotencyKey, ProvisioningJob, Secret, ServiceToken, Status, SupersetInstance, Tenant, User, UserTenantRole, utc_now
 from src.control_plane.app.provisioning.docker_provisioner import DockerProvisioner
@@ -2084,6 +2085,7 @@ def launch_superset_access(
         raise HTTPException(status_code=404, detail="User not found")
     _require_user_visible_for_binding(db, actor, user, "launch access for")
     _require_active_user(user)
+    settings = get_settings()
 
     instance = None
     if not payload.force_new_instance:
@@ -2148,7 +2150,12 @@ def launch_superset_access(
             tenant_id=tenant.id,
             owner_user_id=_resolve_instance_owner(db, actor, tenant, tenant.owner_user_id),
             deployment_type="docker",
-            url=f"http://localhost:{port}",
+            url=build_tenant_url(
+            instance_slug=tenant.slug,
+            port=port,
+            app_env=settings.app_env,
+            base_domain=getattr(settings, "tenant_base_domain", ""),
+        ),
             metadata_db_ref=None,
             allocated_port=port,
             allocated_redis_db=redis_db,
@@ -2159,6 +2166,12 @@ def launch_superset_access(
         db.commit()
         db.refresh(instance)
         resource_slug = _new_instance_resource_slug(db, tenant, instance.id, had_existing)
+        instance.url = build_tenant_url(
+            instance_slug=resource_slug,
+            port=port,
+            app_env=settings.app_env,
+            base_domain=getattr(settings, "tenant_base_domain", ""),
+        )
         instance.metadata_db_ref = _metadata_db_ref_for_slug(resource_slug)
         db.commit()
         db.refresh(instance)
@@ -3042,6 +3055,7 @@ def provision_instance(
         raise HTTPException(status_code=422, detail="/instances/provision creates Docker-backed instances. Register non-Docker instances instead.")
     if payload.superset_admin_username != "admin" or payload.superset_admin_provider != "db":
         raise HTTPException(status_code=422, detail="Docker provisioning currently supports the db admin user named admin")
+    settings = get_settings()
 
     idempotency_key = _validate_idempotency_key(idempotency_key)
     request_hash = _provisioning_request_hash(payload) if idempotency_key else None
@@ -3100,7 +3114,12 @@ def provision_instance(
         tenant_id=tenant.id,
         owner_user_id=_resolve_instance_owner(db, actor, tenant, tenant.owner_user_id),
         deployment_type="docker",
-        url=f"http://localhost:{port}",
+        url=build_tenant_url(
+            instance_slug=tenant.slug,
+            port=port,
+            app_env=settings.app_env,
+            base_domain=getattr(settings, "tenant_base_domain", ""),
+        ),
         metadata_db_ref=None,
         allocated_port=port,
         allocated_redis_db=redis_db,
@@ -3110,6 +3129,12 @@ def provision_instance(
     db.add(instance)
     db.flush()
     resource_slug = _new_instance_resource_slug(db, tenant, instance.id, had_existing)
+    instance.url = build_tenant_url(
+        instance_slug=resource_slug,
+        port=port,
+        app_env=settings.app_env,
+        base_domain=getattr(settings, "tenant_base_domain", ""),
+    )
     instance.metadata_db_ref = _metadata_db_ref_for_slug(resource_slug)
     if idempotency_key:
         db.add(

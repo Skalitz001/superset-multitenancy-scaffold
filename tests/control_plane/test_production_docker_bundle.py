@@ -59,5 +59,8 @@ def test_production_bundle_network_and_proxy_configuration_are_restricted():
     assert networks["control-plane"]["internal"] is True
     assert "public" in proxy["networks"]
     assert "control-plane" in proxy["networks"]
+    assert "tenant-proxy" in proxy["networks"]
     assert "reverse_proxy control-plane:8080" in caddyfile
+    assert "*.{$TENANT_BASE_DOMAIN}" in caddyfile
+    assert "superset-{http.regexp.tenant.slug}:8088" in caddyfile
     assert "host.docker.internal" not in caddyfile

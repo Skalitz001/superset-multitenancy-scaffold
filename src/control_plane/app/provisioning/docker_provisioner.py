@@ -9,6 +9,7 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader
 
 from src.control_plane.app.core.config import get_settings
+from src.control_plane.app.core.tenant_routing import build_tenant_url
 from src.control_plane.app.provisioning.agent_client import ProvisioningAgentClient, ProvisioningAgentError
 from src.control_plane.app.provisioning.private_files import ensure_private_directory, write_private_text
 
@@ -320,6 +321,7 @@ class DockerProvisioner:
             "admin_password_shell": shlex.quote(final_admin_password),
             "metadata_db": db_name,
             "metadata_db_name": db_name,
+            "tenant_proxy_network": getattr(self.settings, "tenant_proxy_network", ""),
         }
 
         # Render docker-compose.tenant.yml.j2 -> docker-compose.yml
@@ -344,7 +346,12 @@ class DockerProvisioner:
             "metadata_db": db_name,
             "superset_secret_key": final_secret_key,
             "admin_password": final_admin_password,
-            "url": f"http://localhost:{port}"
+            "url": build_tenant_url(
+                instance_slug=resource_slug,
+                port=port,
+                app_env=self.settings.app_env,
+                base_domain=getattr(self.settings, "tenant_base_domain", ""),
+            ),
         }
 
     def start(self, tenant_slug: str) -> None:

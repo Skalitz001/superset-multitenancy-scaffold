@@ -2340,7 +2340,11 @@ def test_production_provisioning_is_enqueue_only(monkeypatch):
     monkeypatch.setattr(
         routes,
         "get_settings",
-        lambda: SimpleNamespace(app_env="production", tenant_superset_version="3.1.0"),
+        lambda: SimpleNamespace(
+            app_env="production",
+            tenant_superset_version="3.1.0",
+            tenant_base_domain="superset.example.com",
+        ),
     )
     background_tasks = BackgroundTasks()
     instance = routes.provision_instance(

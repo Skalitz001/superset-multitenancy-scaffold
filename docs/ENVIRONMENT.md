@@ -87,6 +87,8 @@ in production and consumed by the production Compose mount and worker path.
 | Setting | Secret | Purpose |
 | --- | --- | --- |
 | `CONTROL_PLANE_EXTERNAL_URL` | No | Canonical TLS URL used by operators and generated links. |
+| `TENANT_BASE_DOMAIN` | No | Public DNS suffix for stable tenant hostnames; configure wildcard DNS to the TLS proxy. |
+| `TENANT_PROXY_NETWORK` | No | External Docker network shared by the TLS proxy and tenant web services. |
 | `CONTROL_PLANE_INTERNAL_URL` | No | Internal service URL reachable only from approved management networks. |
 | `TRUSTED_PROXY_CIDRS` | No | Networks allowed to supply forwarded client and scheme headers, including rate-limit source identity. |
 | `PROVISIONING_AGENT_SOCKET` | No | Absolute Unix-socket path shared read-only with the control-plane process. Required in production; the parent directory must be private and the socket must be owned by the restricted agent service. |

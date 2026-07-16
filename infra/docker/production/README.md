@@ -41,6 +41,9 @@ that record before production exposure.
   artifacts.
 - DNS for `CONTROL_PLANE_HOST` pointing to the reverse proxy and firewall rules
   allowing only intended TLS/HTTP ingress and operator access.
+- A wildcard DNS record for `*.<TENANT_BASE_DOMAIN>` pointing to the same proxy.
+- An external Docker network named by `TENANT_PROXY_NETWORK`, shared only by the
+  proxy and tenant web services; create it before the first deployment.
 - Persistent encrypted storage for the Caddy certificate volumes and external
   backup/restore verification for all managed state.
 
@@ -58,6 +61,10 @@ export PROXY_IMAGE='caddy@sha256:...'
 export CONTROL_PLANE_ENV_FILE='/run/secrets/control-plane.env'
 export CONTROL_PLANE_HOST='control.example.com'
 export PROVISIONING_AGENT_SOCKET='/run/provisioning-agent/agent.sock'
+export TENANT_BASE_DOMAIN="superset.example.com"
+export TENANT_PROXY_NETWORK="tenant-proxy-network"
+
+docker network create --driver bridge "$TENANT_PROXY_NETWORK" 2>/dev/null || true
 
 CONTROL_PLANE_IMAGE="$CONTROL_PLANE_IMAGE" \
 PROXY_IMAGE="$PROXY_IMAGE" \
@@ -75,8 +82,9 @@ docker compose \
 
 `config` is a review gate. Confirm that the rendered model contains no
 plaintext secret values, no repository runtime mounts, no Docker socket mount, the
-read-only provisioning-agent socket mount, and the expected immutable image
-references before running `up`.
+read-only provisioning-agent socket mount, the expected immutable image
+references, the wildcard tenant route, and no production tenant host-port
+bindings before running `up`.
 
 CI runs the same Compose model validation with required image references and
 an external env-file path substituted, without pulling or starting services.

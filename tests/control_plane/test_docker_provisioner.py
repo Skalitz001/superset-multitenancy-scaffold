@@ -250,6 +250,8 @@ def test_production_provisioning_keeps_secrets_in_external_env_file(mock_run, mo
     monkeypatch.setenv("TENANT_SECRET_ENV_DIR", str(secret_dir))
     runtime_root = tmp_path / "tenant-runtime"
     monkeypatch.setenv("TENANT_RUNTIME_ROOT", str(runtime_root))
+    monkeypatch.setenv("TENANT_BASE_DOMAIN", "superset.example.com")
+    monkeypatch.setenv("TENANT_PROXY_NETWORK", "tenant-proxy-network")
     get_settings.cache_clear()
     try:
         provisioner = DockerProvisioner(template_dir=template_dir, allow_agent_delegation=False)
@@ -268,7 +270,9 @@ def test_production_provisioning_keeps_secrets_in_external_env_file(mock_run, mo
 
     rendered_compose = yaml.safe_load(compose_content)
 
-    assert rendered_compose["services"]["superset-tenant-prod"]["ports"] == ["127.0.0.1:8093:8088"]
+    assert "ports" not in rendered_compose["services"]["superset-tenant-prod"]
+    assert rendered_compose["networks"]["superset-shared"]["name"] == "tenant-proxy-network"
+    assert result["url"] == "https://tenant-prod.superset.example.com"
     assert set(rendered_compose["services"]) == {
         "superset-tenant-prod-init",
         "superset-tenant-prod",

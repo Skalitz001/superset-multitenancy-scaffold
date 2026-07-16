@@ -19,6 +19,7 @@
 {% set db_uri = database_uri | default('postgresql+psycopg2://' ~ db_user ~ ':' ~ db_pass ~ '@' ~ db_host ~ ':' ~ db_port ~ '/' ~ db_name) %}
 {% set r_host = redis_host | default('superset-redis-1') %}
 {% set r_port = redis_port | default('6379') %}
+{% set tenant_proxy_network = tenant_proxy_network | default('superset_default', true) %}
 {% set superset_image = image | default('superset-superset:latest') %}
 {% set dev_root = superset_dev_root | default('/home/desktop/superset') %}
 {% set secret_env_file = tenant_secret_env_file | default('/run/control-plane/tenant-secrets/' ~ slug ~ '.env') %}
@@ -131,10 +132,7 @@ services:
         soft: 65536
         hard: 65536
 {% endif %}
-{% if production %}
-    ports:
-      - "127.0.0.1:{{ web_port }}:8088"
-{% else %}
+{% if not production %}
     ports:
       - "{{ web_port }}:8088"
 {% endif %}
@@ -284,4 +282,4 @@ volumes:
 networks:
   superset-shared:
     external: true
-    name: superset_default
+    name: "{{ tenant_proxy_network }}"
