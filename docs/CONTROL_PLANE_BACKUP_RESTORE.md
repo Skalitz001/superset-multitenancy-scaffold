@@ -95,6 +95,42 @@ Before the first production schedule and at least once per retention period,
 perform a restore drill using the procedure below. A successful `pg_dump`
 exit status alone is not backup evidence.
 
+## Back Up Tenant Superset Metadata
+
+Each registered tenant metadata database must have its own provider backup or
+verified PostgreSQL dump. When the database is reachable through protected
+`pg_service.conf` entries, use the repository batch utility with a manifest
+stored outside the source tree and mode `0600`:
+
+```json
+{
+  "targets": [
+    {"name": "tenant-a", "pg_service": "tenant-a-backup", "database_name": "superset_tenant_a"},
+    {"name": "tenant-b", "pg_service": "tenant-b-backup", "database_name": "superset_tenant_b"}
+  ]
+}
+```
+
+Run the job from a trusted backup host; the manifest contains no passwords and
+`pg_dump` receives only the service name and database name:
+
+```bash
+set -Eeuo pipefail
+umask 077
+
+: "${TENANT_BACKUP_MANIFEST:?set the protected tenant backup manifest}"
+: "${BACKUP_DIR:?set an encrypted backup destination}"
+
+PYTHONPATH=. python scripts/backup_tenant_metadata.py
+```
+
+The utility validates every target, writes `0600` custom-format dump/TOC/checksum
+artifacts under a `0700` destination, and verifies each dump with
+`pg_restore --list`. If any target fails, artifacts created by that batch are
+removed so operators do not mistake a partial run for a complete tenant backup.
+Restore each target into an isolated database with the restore procedure below,
+then run the supported Superset migration and tenant smoke checks.
+
 ## Restore Into an Isolated Environment
 
 Restore into a new PostgreSQL database or isolated PostgreSQL instance. Do not

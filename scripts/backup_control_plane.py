@@ -82,24 +82,27 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def create_backup(
+def create_postgres_backup(
     *,
     pg_service: str,
     database_name: str,
     backup_dir: Path,
+    artifact_prefix: str,
     timestamp: str | None = None,
 ) -> BackupArtifacts:
     if not pg_service or any(character.isspace() for character in pg_service):
         raise BackupError("CONTROL_PLANE_PGSERVICE must be a non-empty service name")
     if not database_name.strip() or any(character.isspace() for character in database_name):
         raise BackupError("CONTROL_PLANE_DATABASE_NAME must be a non-empty database name")
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,126}[a-z0-9])?", artifact_prefix):
+        raise BackupError("artifact prefix must be a lowercase slug")
 
     timestamp = timestamp or datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     if not _TIMESTAMP_PATTERN.fullmatch(timestamp):
         raise BackupError("timestamp must use YYYYMMDDTHHMMSSZ")
     _private_directory(backup_dir)
 
-    stem = f"control-plane-{timestamp}"
+    stem = f"{artifact_prefix}-{timestamp}"
     artifacts = BackupArtifacts(
         dump=backup_dir / f"{stem}.dump",
         toc=backup_dir / f"{stem}.dump.toc",
@@ -143,6 +146,21 @@ def create_backup(
 
     return artifacts
 
+
+def create_backup(
+    *,
+    pg_service: str,
+    database_name: str,
+    backup_dir: Path,
+    timestamp: str | None = None,
+) -> BackupArtifacts:
+    return create_postgres_backup(
+        pg_service=pg_service,
+        database_name=database_name,
+        backup_dir=backup_dir,
+        artifact_prefix="control-plane",
+        timestamp=timestamp,
+    )
 
 def _required_environment(name: str) -> str:
     value = os.environ.get(name, "").strip()
