@@ -56,6 +56,13 @@ workers or replicas; otherwise each process has a separate counter. Keep the
 trusted CIDR list limited to the actual ingress proxies and test it after every
 routing or network change.
 
+Unsafe control-plane API methods also perform a browser-origin check. When a
+request includes Origin or Referer metadata, the value must resolve to the
+request Host; null, malformed, or cross-site browser origins are rejected.
+Requests without browser origin metadata remain usable for authenticated
+non-browser API clients, but they do not bypass authentication. The reverse
+proxy must preserve the public Host header.
+
 ## Docker Production Acceptance Boundary
 
 Production Docker is not approved until the hardened bundle passes a staging

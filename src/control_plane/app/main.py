@@ -18,6 +18,7 @@ from src.control_plane.app.db.readiness import database_schema_revision_state
 from src.control_plane.app.db.session import SessionLocal, engine
 from src.control_plane.app.models.entities import InstanceHealthCheck, SupersetInstance, Tenant
 from src.control_plane.app.provisioning.docker_provisioner import DockerProvisioner
+from src.control_plane.app.security.csrf import BrowserCSRFMiddleware
 from src.control_plane.app.security.request_limits import RequestBodyLimitMiddleware
 from src.control_plane.app.security.rate_limits import RequestRateLimitMiddleware
 from src.control_plane.app.security.redaction import redact_payload
@@ -37,6 +38,7 @@ app = FastAPI(
     ],
 )
 app.add_middleware(RequestBodyLimitMiddleware, max_body_bytes=settings.max_request_body_bytes)
+app.add_middleware(BrowserCSRFMiddleware)
 app.add_middleware(
     RequestRateLimitMiddleware,
     enabled=settings.app_env.lower() in {"prod", "production"},

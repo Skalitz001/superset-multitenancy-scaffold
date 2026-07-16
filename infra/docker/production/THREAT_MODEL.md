@@ -64,6 +64,7 @@ open items before external production exposure.
 | Threat | Current control/evidence | Residual action |
 | --- | --- | --- |
 | Browser impersonates an actor by changing a header | Active-state and scope checks; constant-time service-key comparison | Replace transition headers with OIDC/SAML sessions, CSRF protection, and service-auth separation |
+| Cross-site browser submits a state-changing control-plane request | Unsafe API writes reject mismatched, null, or malformed Origin/Referer values; authenticated non-browser clients without browser metadata remain supported | Complete OIDC/SAML session integration and browser acceptance tests, including reverse-proxy Host preservation |
 | Forwarded headers bypass or collapse rate-limit source buckets | Rate limits trust X-Forwarded-For only from configured proxy CIDRs and walk the chain right-to-left; untrusted peers are keyed directly | Keep shared edge/Redis enforcement and verify proxy CIDRs in staging after ingress changes |
 | Service token is replayed by another tenant instance | Security context requires matching tenant and registered `provisioning`/`active` instance claims | Automate per-instance issuance, rotation, delivery, and revocation |
 | Control-plane access removal leaves an external Superset account active | Final-role deletion atomically queues a password-free, per-instance revoke event; the worker rechecks restored roles and records an audit event | Add equivalent automatic hooks for user-status and tenant-status transitions, plus staging failure/retry drills |
