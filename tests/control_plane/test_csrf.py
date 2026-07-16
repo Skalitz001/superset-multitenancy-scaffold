@@ -25,6 +25,14 @@ def _scope(method="POST", *, path="/api/v1/tenants", browser_headers=None):
     }
 
 
+def _csrf_headers(token="csrf-test-token"):
+    return [
+        (b"origin", b"https://control.example"),
+        (b"cookie", f"cp_csrf_token={token}".encode()),
+        (b"x-csrf-token", token.encode()),
+    ]
+
+
 def _run(middleware, scope):
     sent = []
     called = []
@@ -67,7 +75,7 @@ def test_cross_site_origin_blocks_browser_api_write():
 def test_same_host_origin_allows_browser_api_write():
     sent, called = _run(
         BrowserCSRFMiddleware(lambda *_args: None),
-        _scope(browser_headers=[(b"origin", b"https://control.example")]),
+        _scope(browser_headers=_csrf_headers()),
     )
 
     assert sent[0]["status"] == 204
@@ -77,7 +85,13 @@ def test_same_host_origin_allows_browser_api_write():
 def test_same_host_referer_allows_browser_api_write():
     sent, called = _run(
         BrowserCSRFMiddleware(lambda *_args: None),
-        _scope(browser_headers=[(b"referer", b"https://control.example/admin")]),
+        _scope(
+            browser_headers=[
+                (b"referer", b"https://control.example/admin"),
+                (b"cookie", b"cp_csrf_token=csrf-test-token"),
+                (b"x-csrf-token", b"csrf-test-token"),
+            ]
+        ),
     )
 
     assert sent[0]["status"] == 204
@@ -89,6 +103,29 @@ def test_non_browser_client_without_origin_headers_remains_supported():
 
     assert sent[0]["status"] == 204
     assert called == [True]
+
+
+def test_browser_write_requires_a_matching_double_submit_token():
+    sent, called = _run(
+        BrowserCSRFMiddleware(lambda *_args: None),
+        _scope(browser_headers=[(b"origin", b"https://control.example")]),
+    )
+
+    assert sent[0]["status"] == 403
+    assert called == []
+    assert b"CSRF token is missing or invalid" in sent[1]["body"]
+
+
+def test_browser_write_rejects_a_mismatched_double_submit_token():
+    browser_headers = _csrf_headers("cookie-token")
+    browser_headers[-1] = (b"x-csrf-token", b"header-token")
+    sent, called = _run(
+        BrowserCSRFMiddleware(lambda *_args: None),
+        _scope(browser_headers=browser_headers),
+    )
+
+    assert sent[0]["status"] == 403
+    assert called == []
 
 
 def test_cross_site_origin_does_not_block_safe_reads():
@@ -109,3 +146,21 @@ def test_null_origin_is_rejected_for_browser_api_write():
 
     assert sent[0]["status"] == 403
     assert called == []
+
+
+def test_api_response_sets_a_csrf_cookie_for_browser_bootstrap():
+    sent, called = _run(
+        BrowserCSRFMiddleware(lambda *_args: None),
+        _scope(method="GET"),
+    )
+
+    assert sent[0]["status"] == 204
+    assert called == [True]
+    response_headers = dict(sent[0]["headers"])
+    assert b"cp_csrf_token=" in response_headers[b"set-cookie"]
+    assert b"SameSite=Lax" in response_headers[b"set-cookie"]
+
+
+def test_secure_cookie_flag_is_available_for_production():
+    middleware = BrowserCSRFMiddleware(lambda *_args: None, secure_cookie=True)
+    assert b"; Secure" in middleware._set_cookie_header("token")

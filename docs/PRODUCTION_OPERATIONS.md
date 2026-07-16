@@ -61,9 +61,11 @@ routing or network change.
 Unsafe control-plane API methods also perform a browser-origin check. When a
 request includes Origin or Referer metadata, the value must resolve to the
 request Host; null, malformed, or cross-site browser origins are rejected.
-Requests without browser origin metadata remain usable for authenticated
-non-browser API clients, but they do not bypass authentication. The reverse
-proxy must preserve the public Host header.
+Same-origin browser writes must also send the `X-CSRF-Token` value matching the
+`cp_csrf_token` cookie issued by the control plane. Requests without browser
+origin metadata remain usable for authenticated non-browser API clients, but
+they do not bypass authentication. The reverse proxy must preserve the public
+Host header, and production must keep the CSRF cookie Secure.
 
 ## Docker Production Acceptance Boundary
 

@@ -35,6 +35,11 @@ function authHeaders() {
   };
 }
 
+function csrfToken() {
+  const cookie = document.cookie.split(";").map((part) => part.trim()).find((part) => part.startsWith("cp_csrf_token="));
+  return cookie ? decodeURIComponent(cookie.slice("cp_csrf_token=".length)) : "";
+}
+
 /* ─── Toasts ──────────────────────────────────────────── */
 
 function toast(message, kind = "info") {
@@ -124,6 +129,10 @@ async function api(path, options = {}) {
   const rid = requestId();
   const headers = { "X-Request-ID": rid, ...authHeaders(), ...(options.headers || {}) };
   if (options.body && !headers["content-type"]) headers["content-type"] = "application/json";
+  if (["POST", "PUT", "PATCH", "DELETE"].includes((options.method || "GET").toUpperCase())) {
+    const token = csrfToken();
+    if (token) headers["X-CSRF-Token"] = token;
+  }
   const response = await fetch(`/api/v1${path}`, { ...options, headers, cache: "no-store" });
   const text = await response.text();
   let body = null;

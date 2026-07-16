@@ -1,3 +1,5 @@
+from http.cookies import CookieError, SimpleCookie
+import secrets
 from urllib.parse import urlsplit
 
 from starlette.responses import JSONResponse
@@ -5,12 +7,50 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 
 class BrowserCSRFMiddleware:
-    """Reject cross-site browser writes while preserving non-browser API clients."""
+    """Protect browser writes with same-origin and double-submit-token checks."""
 
     _UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+    _CSRF_COOKIE = "cp_csrf_token"
+    _CSRF_HEADER = b"x-csrf-token"
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, *, secure_cookie: bool = False) -> None:
         self.app = app
+        self.secure_cookie = secure_cookie
+
+    @classmethod
+    def _headers(cls, scope: Scope) -> dict[bytes, str]:
+        return {
+            key.lower(): value.decode("latin-1")
+            for key, value in scope.get("headers", [])
+        }
+
+    @classmethod
+    def _has_browser_origin_metadata(cls, scope: Scope) -> bool:
+        return any(
+            key.lower() in {b"origin", b"referer"}
+            for key, _value in scope.get("headers", [])
+        )
+
+    @classmethod
+    def _csrf_cookie_value(cls, scope: Scope) -> str | None:
+        cookie_header = cls._headers(scope).get(b"cookie")
+        if not cookie_header:
+            return None
+        cookies = SimpleCookie()
+        try:
+            cookies.load(cookie_header)
+        except CookieError:
+            return None
+        morsel = cookies.get(cls._CSRF_COOKIE)
+        return morsel.value if morsel is not None else None
+
+    @classmethod
+    def _csrf_header_value(cls, scope: Scope) -> str | None:
+        return cls._headers(scope).get(cls._CSRF_HEADER)
+
+    def _set_cookie_header(self, token: str) -> bytes:
+        secure = "; Secure" if self.secure_cookie else ""
+        return f"{self._CSRF_COOKIE}={token}; Path=/; SameSite=Lax{secure}".encode("ascii")
 
     @staticmethod
     def _same_host(origin: str, host: str) -> bool:
@@ -53,13 +93,35 @@ class BrowserCSRFMiddleware:
         return all(cls._same_host(origin, host) for origin in browser_origins)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if (
-            scope.get("type") == "http"
-            and scope.get("path", "").startswith("/api/v1/")
+        is_api_request = scope.get("type") == "http" and scope.get("path", "").startswith("/api/v1/")
+        is_browser_write = (
+            is_api_request
             and scope.get("method", "").upper() in self._UNSAFE_METHODS
-            and not self._browser_origin_is_allowed(scope)
+            and self._has_browser_origin_metadata(scope)
+        )
+        csrf_cookie = self._csrf_cookie_value(scope)
+        csrf_token = self._csrf_header_value(scope)
+        csrf_failure = None
+        if is_browser_write and not self._browser_origin_is_allowed(scope):
+            csrf_failure = "Cross-site write blocked"
+        elif is_browser_write and (
+            not csrf_cookie
+            or not csrf_token
+            or not secrets.compare_digest(csrf_cookie, csrf_token)
         ):
-            response = JSONResponse(status_code=403, content={"detail": "Cross-site write blocked"})
-            await response(scope, receive, send)
+            csrf_failure = "CSRF token is missing or invalid"
+
+        response_token = csrf_cookie or secrets.token_urlsafe(32)
+
+        async def send_with_csrf_cookie(message):
+            if is_api_request and message["type"] == "http.response.start" and not csrf_cookie:
+                headers = list(message.get("headers", []))
+                headers.append((b"set-cookie", self._set_cookie_header(response_token)))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        if csrf_failure is not None:
+            response = JSONResponse(status_code=403, content={"detail": csrf_failure})
+            await response(scope, receive, send_with_csrf_cookie)
             return
-        await self.app(scope, receive, send)
+        await self.app(scope, receive, send_with_csrf_cookie)

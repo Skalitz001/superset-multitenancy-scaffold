@@ -38,7 +38,10 @@ app = FastAPI(
     ],
 )
 app.add_middleware(RequestBodyLimitMiddleware, max_body_bytes=settings.max_request_body_bytes)
-app.add_middleware(BrowserCSRFMiddleware)
+app.add_middleware(
+    BrowserCSRFMiddleware,
+    secure_cookie=settings.app_env.lower() in {"prod", "production"},
+)
 app.add_middleware(
     RequestRateLimitMiddleware,
     enabled=settings.app_env.lower() in {"prod", "production"},
