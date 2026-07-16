@@ -157,10 +157,11 @@ credential-issue workflow after access review.
 1. Build from a pinned Superset release or lean image, not `latest`.
 2. Install required database drivers and browser/system dependencies in CI.
 3. Copy or mount production `superset_config.py` from controlled config/secret sources.
-4. Add OCI labels for Superset version, control-plane version, build date, and git SHA.
-5. Run image smoke tests for web, worker, beat, migration, and init jobs.
-6. Upgrade by staging a canary tenant, running Superset migrations, validating dashboards/assets, then rolling forward tenant batches.
-7. Keep rollback images and database backups available until post-upgrade validation is complete.
+4. Package the maintained control-plane security-manager module in the Superset image; production config startup fails if it is unavailable or disabled.
+5. Add OCI labels for Superset version, control-plane version, build date, and git SHA.
+6. Run image smoke tests for web, worker, beat, migration, and init jobs.
+7. Upgrade by staging a canary tenant, running Superset migrations, validating dashboards/assets, then rolling forward tenant batches.
+8. Keep rollback images and database backups available until post-upgrade validation is complete.
 
 The control-plane CI image gate also runs the built image as the non-root
 `controlplane` user with a read-only root filesystem, a writable `/tmp`, and an

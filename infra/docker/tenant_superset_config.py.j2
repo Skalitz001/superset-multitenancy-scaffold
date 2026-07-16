@@ -148,6 +148,9 @@ SESSION_COOKIE_NAME = os.environ.get("SESSION_COOKIE_NAME", "superset_session_{{
 
 ENABLE_CONTROL_PLANE_SECURITY_MANAGER = os.environ.get("ENABLE_CONTROL_PLANE_SECURITY_MANAGER", "true").lower() in {"1", "true", "yes", "on"}
 
+if IS_PRODUCTION and not ENABLE_CONTROL_PLANE_SECURITY_MANAGER:
+    raise RuntimeError("ENABLE_CONTROL_PLANE_SECURITY_MANAGER must remain enabled in production")
+
 if ENABLE_CONTROL_PLANE_SECURITY_MANAGER:
     try:
         from control_plane_security import ControlPlaneSecurityManager, role_mapping_from_context, load_control_plane_security_context
@@ -163,6 +166,10 @@ if ENABLE_CONTROL_PLANE_SECURITY_MANAGER:
             logger.warning(f"Could not load control plane context: {e}")
 
         logger.info("Control plane integration initialized successfully for tenant: {{ slug }}")
-    except ImportError:
+    except ImportError as exc:
+        if IS_PRODUCTION:
+            raise RuntimeError(
+                "control_plane_security module is required in production"
+            ) from exc
         logger.warning("control_plane_security module not found, custom security manager disabled.")
         pass

@@ -3,6 +3,8 @@ import json
 import os
 import shutil
 import subprocess
+import sys
+import types
 from pathlib import Path
 from unittest import mock
 import pytest
@@ -307,6 +309,48 @@ def test_production_provisioning_keeps_secrets_in_external_env_file(mock_run, mo
         assert secret_value not in config_content
 
 
+def _render_production_tenant_config(tmp_path):
+    template_dir = tmp_path / "docker"
+    template_dir.mkdir()
+    shutil.copy(Path("infra/docker/tenant_superset_config.py.j2"), template_dir)
+    from jinja2 import Environment, FileSystemLoader
+
+    return Environment(loader=FileSystemLoader(str(template_dir))).get_template(
+        "tenant_superset_config.py.j2"
+    ).render(tenant_slug="tenant-prod", production=True, redis_db=2)
+
+
+def test_production_tenant_config_fails_closed_when_security_manager_is_missing(monkeypatch, tmp_path):
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("SUPERSET_SECRET_KEY", "s" * 40)
+    monkeypatch.setenv("SUPERSET_GUEST_TOKEN_JWT_SECRET", "g" * 40)
+    monkeypatch.setenv(
+        "SUPERSET_METADATA_DATABASE_URI",
+        "postgresql+psycopg2://tenant:strong-password@metadata-db:5432/superset_tenant",
+    )
+    monkeypatch.setenv("ENABLE_CONTROL_PLANE_SECURITY_MANAGER", "true")
+    monkeypatch.setitem(sys.modules, "control_plane_security", None)
+
+    rendered = _render_production_tenant_config(tmp_path)
+    with pytest.raises(RuntimeError, match="control_plane_security module is required"):
+        exec(compile(rendered, "tenant_superset_config.py", "exec"), {"__name__": "superset_config"})
+
+
+def test_production_tenant_config_cannot_disable_security_manager(monkeypatch, tmp_path):
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("SUPERSET_SECRET_KEY", "s" * 40)
+    monkeypatch.setenv("SUPERSET_GUEST_TOKEN_JWT_SECRET", "g" * 40)
+    monkeypatch.setenv(
+        "SUPERSET_METADATA_DATABASE_URI",
+        "postgresql+psycopg2://tenant:strong-password@metadata-db:5432/superset_tenant",
+    )
+    monkeypatch.setenv("ENABLE_CONTROL_PLANE_SECURITY_MANAGER", "false")
+
+    rendered = _render_production_tenant_config(tmp_path)
+    with pytest.raises(RuntimeError, match="must remain enabled"):
+        exec(compile(rendered, "tenant_superset_config.py", "exec"), {"__name__": "superset_config"})
+
+
 @mock.patch("subprocess.run")
 def test_provision_can_use_unique_instance_slug_with_control_plane_tenant_slug(mock_run, monkeypatch, tmp_path):
     mock_run.return_value = mock.Mock(stdout="1\n", returncode=0)
@@ -519,6 +563,11 @@ def test_rendered_superset_config_enables_production_security(monkeypatch, tmp_p
     monkeypatch.setenv("SUPERSET_GUEST_TOKEN_JWT_SECRET", "prod-guest-token-secret-value-long-enough")
     monkeypatch.setenv("SUPERSET_METADATA_DATABASE_URI", "postgresql+psycopg2://superset:strong@metadata-db:5432/superset_tenant_prod")
     monkeypatch.setenv("SUPERSET_FRAME_ANCESTORS", "'self',https://control.example")
+    security_module = types.ModuleType("control_plane_security")
+    security_module.ControlPlaneSecurityManager = type("ControlPlaneSecurityManager", (), {})
+    security_module.role_mapping_from_context = lambda: {}
+    security_module.load_control_plane_security_context = lambda: {}
+    monkeypatch.setitem(sys.modules, "control_plane_security", security_module)
 
     module = _load_rendered_superset_config(config_path, "prod_superset_config")
 

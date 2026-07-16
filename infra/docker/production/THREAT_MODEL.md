@@ -75,6 +75,7 @@ open items before external production exposure.
 | Secret appears in generated files or logs | Production external env files, redaction, private file permissions, audit payload filtering | Add runtime leak scanning and rotate credentials after incident drills |
 | Host loss destroys service state | Managed-state target and Caddy volume requirements documented | Execute backup/restore and timed host-rebuild drills |
 | Compromised tenant container attacks neighbors | Read-only rootfs, tmpfs, dropped capabilities, no-new-privileges, PID/memory limits | Verify non-root Superset images and add default-deny host/network policy |
+| Production tenant starts without control-plane authorization enforcement | Production tenant config requires the security-manager module and fails closed if it is missing or disabled | Package the maintained module in the immutable image and run real Superset smoke tests |
 
 ## Initial Docker Capacity and Recovery Envelope
 

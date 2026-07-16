@@ -25,6 +25,8 @@ that record before production exposure.
 - A patched Docker Engine and Compose v2 on a hardened host.
 - An immutable control-plane image reference, preferably by digest.
 - An immutable Caddy image reference, preferably by digest.
+- A Superset image that packages the maintained control-plane security-manager
+  module; production configuration refuses to start without it.
 - A protected env file outside the repository containing the production
   `Settings` contract from `docs/ENVIRONMENT.md`. The file must include
   `APP_ENV=production`, a non-local PostgreSQL `DATABASE_URL`, `SECRET_BACKEND=vault`,
