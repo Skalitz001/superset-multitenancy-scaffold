@@ -1413,13 +1413,14 @@ def provisioning_dry_run(payload: ProvisioningDryRunRequest, actor: Actor = Depe
 
 @router.get("/superset/security-context/{tenant_slug}", tags=["service-only"])
 def superset_security_context(tenant_slug: str, db: Session = Depends(get_db), service_identity: bool | ServiceIdentity = Depends(require_service_api_key)):
+    bound_instance: SupersetInstance | None = None
     if isinstance(service_identity, ServiceIdentity) and service_identity.tenant_slug != tenant_slug:
         raise HTTPException(status_code=404, detail="Tenant not found")
     tenant = db.query(Tenant).filter(Tenant.slug == tenant_slug, Tenant.status == Status.active).first()
     if not tenant:
         raise HTTPException(status_code=404, detail="Tenant not found")
     if isinstance(service_identity, ServiceIdentity):
-        instance = (
+        bound_instance = (
             db.query(SupersetInstance)
             .filter(
                 SupersetInstance.id == service_identity.instance_id,
@@ -1428,7 +1429,7 @@ def superset_security_context(tenant_slug: str, db: Session = Depends(get_db), s
             )
             .first()
         )
-        if not instance:
+        if not bound_instance:
             raise HTTPException(status_code=404, detail="Tenant not found")
     roles = db.query(PlatformRole).order_by(PlatformRole.level_rank.desc()).all()
     role_mappings = {
@@ -1447,6 +1448,14 @@ def superset_security_context(tenant_slug: str, db: Session = Depends(get_db), s
             "name": tenant.name,
             "status": tenant.status.value if isinstance(tenant.status, Status) else str(tenant.status),
         },
+        "instance": (
+            {
+                "id": bound_instance.id,
+                "status": bound_instance.status.value if isinstance(bound_instance.status, Status) else str(bound_instance.status),
+            }
+            if bound_instance is not None
+            else None
+        ),
         "role_mappings": role_mappings,
         "auth": {
             "role_claim_keys": ["superset_roles", "roles", "groups"],

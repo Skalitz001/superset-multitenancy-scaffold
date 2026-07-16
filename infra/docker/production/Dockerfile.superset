@@ -1,0 +1,10 @@
+# Build the tenant image from an immutable Apache Superset base reference.
+# The build must receive SUPERSET_BASE_IMAGE as a full @sha256 digest.
+ARG SUPERSET_BASE_IMAGE
+FROM ${SUPERSET_BASE_IMAGE}
+
+USER root
+COPY control_plane_security.py /app/pythonpath/control_plane_security.py
+RUN chown superset:superset /app/pythonpath/control_plane_security.py
+
+USER superset

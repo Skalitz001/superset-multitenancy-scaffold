@@ -61,6 +61,7 @@ variables, image layers, and generated tenant directories are not secret stores.
 | `CONTROL_PLANE_TENANT_SLUG` | No | Tenant slug requested by the Superset integration. | Must match the registered tenant. |
 | `CONTROL_PLANE_INSTANCE_ID` | No | Registered Superset instance identifier bound into the service token. | Required with `CONTROL_PLANE_SERVICE_TOKEN` in production. |
 | `CONTROL_PLANE_SERVICE_TOKEN` | Yes | Short-lived per-instance Bearer credential issued by the control plane. | Deliver through the managed secret path; never put it in Compose YAML, source control, or command-line arguments. |
+| `CONTROL_PLANE_CONTEXT_CACHE_SECONDS` | No | Maximum age of the Superset bridge security context before refresh. | Defaults to `30`; production bounds it to 1–300 seconds and fails closed if refresh fails. |
 | `SUPERSET_METADATA_DATABASE_URI` | Yes | Per-instance PostgreSQL URI consumed by the Superset app and worker. | Must name the registered metadata database and use a non-default per-instance username/password; never reuse the provisioning account. |
 | `TENANT_DATABASE_HOST` | No | Metadata DB host for tenant Superset. | Use production PostgreSQL endpoint. |
 | `TENANT_DATABASE_PORT` | No | Metadata DB port. | Usually `5432`. |

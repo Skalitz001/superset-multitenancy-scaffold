@@ -80,6 +80,7 @@ open items before external production exposure.
 | Backup artifact is incomplete or exposes database credentials | Repository backup utility uses PGSERVICE without passwords in argv, private artifact permissions, pg_restore TOC verification, checksums, and partial-artifact cleanup | Schedule the utility, verify remote retention, and execute isolated restore drills |
 | Compromised tenant container attacks neighbors | Read-only rootfs, tmpfs, dropped capabilities, no-new-privileges, PID/memory limits | Verify non-root Superset images and add default-deny host/network policy |
 | Production tenant starts without control-plane authorization enforcement | Production tenant config requires the security-manager module and fails closed if it is missing or disabled | Package the maintained module in the immutable image and run real Superset smoke tests |
+| Tenant Superset continues using stale authorization after control-plane revocation | The packaged bridge refreshes a tenant/instance-bound service context and fails closed on production refresh errors | Exercise token revocation, context outage, and image smoke tests in staging |
 
 ## Initial Docker Capacity and Recovery Envelope
 

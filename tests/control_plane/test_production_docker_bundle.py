@@ -64,3 +64,19 @@ def test_production_bundle_network_and_proxy_configuration_are_restricted():
     assert "*.{$TENANT_BASE_DOMAIN}" in caddyfile
     assert "superset-{http.regexp.tenant.slug}:8088" in caddyfile
     assert "host.docker.internal" not in caddyfile
+
+
+
+def test_production_superset_image_packages_the_maintained_security_bridge():
+    dockerfile = (BUNDLE_DIR / "Dockerfile.superset").read_text(encoding="utf-8")
+    bridge = (BUNDLE_DIR / "control_plane_security.py").read_text(encoding="utf-8")
+
+    assert "ARG SUPERSET_BASE_IMAGE" in dockerfile
+    assert "FROM $" + "{SUPERSET_BASE_IMAGE}" in dockerfile
+    assert "COPY control_plane_security.py /app/pythonpath/control_plane_security.py" in dockerfile
+    assert "USER superset" in dockerfile
+    assert "CONTROL_PLANE_SERVICE_TOKEN" in bridge
+    assert "X-Control-Plane-API-Key" in bridge
+    assert "elif _is_production()" in bridge
+    assert "Control-plane security context is unavailable" in bridge
+    assert "stale" in bridge.lower()

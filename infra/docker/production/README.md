@@ -26,8 +26,10 @@ that record before production exposure.
 - A patched Docker Engine and Compose v2 on a hardened host.
 - An immutable control-plane image reference, preferably by digest.
 - An immutable Caddy image reference, preferably by digest.
-- A Superset image that packages the maintained control-plane security-manager
-  module; production configuration refuses to start without it.
+- A Superset image built from Dockerfile.superset with an immutable
+  SUPERSET_BASE_IMAGE digest; the build packages the maintained
+  control_plane_security.py bridge and production configuration refuses to
+  start without it.
 - A separate host-side provisioning-agent service account running as UID 10001,
   with Docker permissions limited to the approved tenant runtime operations and
   a private Unix socket. The Compose worker exits after repeated poll failures
@@ -85,6 +87,21 @@ plaintext secret values, no repository runtime mounts, no Docker socket mount, t
 read-only provisioning-agent socket mount, the expected immutable image
 references, the wildcard tenant route, and no production tenant host-port
 bindings before running `up`.
+
+Build the tenant image in a controlled image pipeline before publishing its
+digest:
+
+    docker build \
+      --file infra/docker/production/Dockerfile.superset \
+      --build-arg SUPERSET_BASE_IMAGE=apache/superset@sha256:... \
+      --tag registry.example/superset-control-plane:release-candidate \
+      infra/docker/production
+
+The resulting image must be scanned, signed according to the deployment policy,
+and smoke-tested for web, worker, beat, migration, and init commands before its
+digest is placed in TENANT_SUPERSET_IMAGE. The tenant image receives its
+generated superset_config.py and protected runtime env file at deployment; the
+repository is not mounted into production containers.
 
 CI runs the same Compose model validation with required image references and
 an external env-file path substituted, without pulling or starting services.

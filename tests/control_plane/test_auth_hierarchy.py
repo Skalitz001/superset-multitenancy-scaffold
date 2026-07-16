@@ -401,6 +401,7 @@ def test_super_admin_can_issue_and_rotate_registered_service_token(client, db_se
         headers={"X-Control-Plane-Service-Token": f"Bearer {first["token"]}"},
     )
     assert old_context.status_code == 200
+    assert old_context.json()["instance"]["id"] == instance.id
 
     rotated = client.post(
         f"/api/v1/instances/{instance.id}/service-token/rotate",
@@ -423,3 +424,4 @@ def test_super_admin_can_issue_and_rotate_registered_service_token(client, db_se
     )
     assert old_context.status_code == 401
     assert new_context.status_code == 200
+    assert new_context.json()["instance"]["id"] == instance.id

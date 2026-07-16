@@ -63,6 +63,21 @@ Deprovision or expand the managed Redis namespace capacity before retrying.
 Explicit Redis DB requests remain subject to the database uniqueness constraint
 and must still be reviewed against the tenant isolation policy.
 
+## Production Superset Bridge
+
+Build tenant images with infra/docker/production/Dockerfile.superset from an
+immutable Apache Superset base digest. That image packages the maintained
+control_plane_security.py bridge; the production tenant config fails startup
+when the bridge is missing or disabled. The bridge requests the security context
+with the registered instance service bearer token and verifies the tenant and
+instance binding returned by the control plane.
+
+The bridge caches a valid context for at most 30 seconds by default. A failed
+refresh is not allowed to serve stale production authorization state: the
+security-manager request fails closed until the control plane is reachable and
+returns an active, matching context. Keep the bridge image, generated config,
+and TENANT_SUPERSET_VERSION in the same release evidence record.
+
 ## Request Identity and Rate Limits
 
 The control-plane middleware keys its high-cost route limits by the direct network
