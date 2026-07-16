@@ -58,6 +58,7 @@ jobs:
           CONTROL_PLANE_IMAGE: registry.example/control-plane@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
           PROXY_IMAGE: caddy@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
           CONTROL_PLANE_HOST: control.example.com
+          PROVISIONING_AGENT_SOCKET: /run/provisioning-agent/agent.sock
         run: docker compose --file infra/docker/production/docker-compose.yml config --quiet
 
   postgres-migrations:

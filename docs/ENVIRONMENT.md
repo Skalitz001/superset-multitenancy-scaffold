@@ -76,16 +76,17 @@ It also disables recovery of admin passwords from rendered Compose files.
 ## Production Docker Configuration Contract
 
 The hardened Docker deployment requires the following settings or equivalent
-structured configuration. They are a target contract and are not implemented
-until startup validation and deployment templates consume them.
+structured configuration. Agent socket and token settings are startup-validated
+in production and consumed by the production Compose mount and worker path.
 
 | Setting | Secret | Purpose |
 | --- | --- | --- |
 | `CONTROL_PLANE_EXTERNAL_URL` | No | Canonical TLS URL used by operators and generated links. |
 | `CONTROL_PLANE_INTERNAL_URL` | No | Internal service URL reachable only from approved management networks. |
 | `TRUSTED_PROXY_CIDRS` | No | Networks allowed to supply forwarded client and scheme headers, including rate-limit source identity. |
-| `PROVISIONING_AGENT_URL` | No | Internal endpoint for the restricted Docker provisioning agent. |
-| `PROVISIONING_AGENT_CREDENTIAL_REF` | Yes | Reference to an audience-bound agent credential. |
+| `PROVISIONING_AGENT_SOCKET` | No | Absolute Unix-socket path shared read-only with the control-plane process. Required in production; the parent directory must be private and the socket must be owned by the restricted agent service. |
+| `PROVISIONING_AGENT_TOKEN` | Yes | Bearer token accepted only by the restricted provisioning agent. Required in production; at least 32 characters, delivered outside the repository, and rotated with the agent deployment. |
+| `PROVISIONING_AGENT_TIMEOUT_SECONDS` | No | Bounded control-plane wait for an agent operation. Defaults to 20 seconds; keep it within the validated 1–120 second range. |
 | `TENANT_RUNTIME_ROOT` | No | Dedicated host path for generated non-secret runtime state, outside the source checkout. |
 | `TENANT_SUPERSET_IMAGE_DIGEST` | No | Immutable production Superset image digest. |
 | `TENANT_METADATA_CREDENTIAL_REF` | Yes | Per-tenant metadata database credential reference. |

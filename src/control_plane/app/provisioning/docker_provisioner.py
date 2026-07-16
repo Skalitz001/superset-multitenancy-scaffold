@@ -9,6 +9,7 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader
 
 from src.control_plane.app.core.config import get_settings
+from src.control_plane.app.provisioning.agent_client import ProvisioningAgentClient, ProvisioningAgentError
 from src.control_plane.app.provisioning.private_files import ensure_private_directory, write_private_text
 
 log = logging.getLogger("control_plane.provisioning")
@@ -20,7 +21,7 @@ DEFAULT_TEMPLATE_DIR = PROJECT_ROOT / "infra" / "docker"
 class DockerProvisioner:
     """Manages isolated per-tenant Apache Superset instance container provisioning."""
 
-    def __init__(self, template_dir: Path | str | None = None):
+    def __init__(self, template_dir: Path | str | None = None, *, allow_agent_delegation: bool = True):
         if template_dir is None:
             self.template_dir = DEFAULT_TEMPLATE_DIR
         else:
@@ -28,6 +29,25 @@ class DockerProvisioner:
 
         self.settings = get_settings()
         self.jinja_env = Environment(loader=FileSystemLoader(str(self.template_dir)))
+        self._agent_client: ProvisioningAgentClient | None = None
+        if allow_agent_delegation and self._is_production():
+            socket_path = getattr(self.settings, "provisioning_agent_socket", "")
+            token = getattr(self.settings, "provisioning_agent_token", "")
+            if not socket_path or not token:
+                raise RuntimeError("Production Docker provisioning requires the restricted provisioning agent")
+            self._agent_client = ProvisioningAgentClient(
+                socket_path=socket_path,
+                token=token,
+                timeout_seconds=float(getattr(self.settings, "provisioning_agent_timeout_seconds", 20)),
+            )
+
+    def _call_agent(self, operation: str, payload: dict) -> object:
+        if self._agent_client is None:
+            raise RuntimeError("Provisioning agent is not configured")
+        try:
+            return self._agent_client.call(operation, payload)
+        except ProvisioningAgentError as exc:
+            raise RuntimeError(f"Provisioning agent operation failed: {operation}") from exc
 
     def _base_superset_services(self) -> list[str]:
         raw_services = self.settings.base_superset_services.replace(",", " ")
@@ -35,6 +55,8 @@ class DockerProvisioner:
 
     def ensure_base_services_running(self) -> None:
         """Start the shared base Superset services required by tenant stacks."""
+        if self._agent_client is not None:
+            raise RuntimeError("Base Superset service startup must run in the provisioning-agent process")
         if not self.settings.base_superset_auto_start:
             return
 
@@ -204,6 +226,15 @@ class DockerProvisioner:
     ) -> dict:
         """Provision tenant database, render configuration files, and start docker compose stack."""
         resource_slug = instance_slug or tenant_slug
+        if self._agent_client is not None:
+            payload = {"tenant_slug": tenant_slug, "port": port, "redis_db": redis_db}
+            if instance_slug is not None:
+                payload["instance_slug"] = instance_slug
+            if secret_key is not None:
+                payload["secret_key"] = secret_key
+            if admin_password is not None:
+                payload["admin_password"] = admin_password
+            return self._call_agent("provision", payload)
         production = self._is_production()
         secret_env_file = self._tenant_secret_env_file(resource_slug)
         if production:
@@ -294,6 +325,9 @@ class DockerProvisioner:
 
     def start(self, tenant_slug: str) -> None:
         """Start an existing tenant stack without changing its persisted volumes."""
+        if self._agent_client is not None:
+            self._call_agent("start", {"resource_slug": tenant_slug})
+            return
         self.ensure_base_services_running()
         services = [f"superset-{tenant_slug}", f"superset-{tenant_slug}-worker"]
         self._run_compose(
@@ -304,6 +338,9 @@ class DockerProvisioner:
 
     def stop(self, tenant_slug: str) -> None:
         """Stop an existing tenant stack while keeping rendered files and volumes."""
+        if self._agent_client is not None:
+            self._call_agent("stop", {"resource_slug": tenant_slug})
+            return
         services = [f"superset-{tenant_slug}", f"superset-{tenant_slug}-worker"]
         self._run_compose(
             tenant_slug,
@@ -313,6 +350,9 @@ class DockerProvisioner:
 
     def deprovision(self, tenant_slug: str) -> None:
         """Stop and tear down the docker compose stack for the tenant, and clean up rendered files."""
+        if self._agent_client is not None:
+            self._call_agent("deprovision", {"resource_slug": tenant_slug})
+            return
         tenant_dir, compose_file = self._tenant_dir_and_compose_file(tenant_slug)
 
         if compose_file.exists():
@@ -375,6 +415,9 @@ class DockerProvisioner:
         Parses JSON output supporting single-item, multiline, or JSON array formats.
         Returns status dictionary with overall status and map of container services to state/health.
         """
+        if self._agent_client is not None:
+            return self._call_agent("status", {"resource_slug": tenant_slug})
+
         tenant_dir = self.template_dir / "tenants" / tenant_slug
         compose_file = tenant_dir / "docker-compose.yml"
 

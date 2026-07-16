@@ -247,10 +247,12 @@ def test_production_provisioning_keeps_secrets_in_external_env_file(mock_run, mo
     monkeypatch.setenv("ALLOWED_SUPERSET_HOSTS", "*.superset.example.com")
     monkeypatch.setenv("ALLOWED_DATA_SOURCE_HOSTS", "warehouse.example.com")
     monkeypatch.setenv("TRUSTED_PROXY_CIDRS", "10.0.0.0/8")
+    monkeypatch.setenv("PROVISIONING_AGENT_SOCKET", "/run/provisioning-agent/agent.sock")
+    monkeypatch.setenv("PROVISIONING_AGENT_TOKEN", "agent-token-value-with-at-least-32-characters")
     monkeypatch.setenv("TENANT_SECRET_ENV_DIR", str(secret_dir))
     get_settings.cache_clear()
     try:
-        provisioner = DockerProvisioner(template_dir=template_dir)
+        provisioner = DockerProvisioner(template_dir=template_dir, allow_agent_delegation=False)
         result = provisioner.provision(
             tenant_slug="tenant-prod",
             port=8093,

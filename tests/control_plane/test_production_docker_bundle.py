@@ -21,6 +21,7 @@ def test_production_bundle_is_separate_and_does_not_expose_control_plane():
     assert set(services) == {"control-plane-migrate", "control-plane", "proxy"}
     assert "ports" not in app
     assert app["networks"] == ["control-plane"]
+    assert app["volumes"] == ["${PROVISIONING_AGENT_SOCKET:?set the host provisioning-agent socket}:${PROVISIONING_AGENT_SOCKET:?set the container provisioning-agent socket}:ro"]
     assert app["read_only"] is True
     assert "ALL" in app["cap_drop"]
     assert "no-new-privileges:true" in app["security_opt"]

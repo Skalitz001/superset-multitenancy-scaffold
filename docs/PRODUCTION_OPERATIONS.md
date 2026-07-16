@@ -87,6 +87,27 @@ The legacy service API-key header remains development-only. Per-instance token
 issuance, delivery, rotation, and revocation must be handled by the approved
 service identity system rather than embedded in Compose files.
 
+## Restricted Provisioning Agent
+
+Run the host-side provisioning agent as a dedicated non-root service account. Its
+private Unix socket is the only Docker-control capability shared with the
+control-plane process; never mount the Docker socket into the control-plane or
+public proxy containers. Deliver PROVISIONING_AGENT_TOKEN through the protected
+service environment, not source-controlled files or command-line history.
+
+```sh
+PYTHONPATH=. python scripts/provisioning_agent.py
+```
+
+Set PROVISIONING_AGENT_SOCKET to the same absolute socket path on the host and
+inside the control-plane container. Keep the socket parent directory mode 0700
+and the socket mode 0600. Run the agent with the same numeric UID as the
+container controlplane user (UID 10001), so only that owner can connect. Verify
+the UID and mode with stat during staging instead of widening socket permissions.
+Rotate the token when the agent service or control-plane deployment is replaced.
+Audit the allowed host account, Docker permissions, tenant runtime root, and
+firewall policy during the staging acceptance drill.
+
 ## Durable Provisioning Worker
 
 Production provisioning is enqueue-only: the ASGI process commits the request and returns, and a dedicated internal worker reclaims and executes pending outbox events. Run the worker in the restricted provisioning-agent environment that has the approved Docker/agent access; do not add it to the public proxy process.
@@ -95,7 +116,7 @@ Production provisioning is enqueue-only: the ASGI process commits the request an
 PYTHONPATH=. python scripts/provisioning_outbox_worker.py --interval-seconds 5
 ```
 
-Use `--once` for a controlled polling pass during maintenance or recovery. Event claims are atomic, stale processing leases are requeued, and plaintext credentials are loaded only from encrypted pending-secret references. The same worker also delivers final-role Superset access-revocation events. If an instance has no saved admin credential, the event is marked `manual_retry_required` instead of guessing or placing a password in the outbox. The current worker invokes the repository Docker provisioner; replacing that access with a narrowly scoped provisioning agent remains a deployment prerequisite.
+Use `--once` for a controlled polling pass during maintenance or recovery. Event claims are atomic, stale processing leases are requeued, and plaintext credentials are loaded only from encrypted pending-secret references. The same worker also delivers final-role Superset access-revocation events. If an instance has no saved admin credential, the event is marked `manual_retry_required` instead of guessing or placing a password in the outbox. The worker delegates Docker operations through the authenticated Unix-socket agent; the worker and public API process must not have Docker socket access.
 
 ## Superset Access Revocation
 

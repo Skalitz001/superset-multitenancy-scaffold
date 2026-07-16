@@ -7,7 +7,8 @@ ROOT = Path(__file__).parents[2]
 def test_control_plane_image_declares_non_root_runtime_user():
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
 
-    assert "adduser --system --ingroup controlplane" in dockerfile
+    assert "addgroup --system --gid 10001 controlplane" in dockerfile
+    assert "adduser --system --uid 10001 --ingroup controlplane" in dockerfile
     assert "USER controlplane" in dockerfile
 
 
@@ -37,4 +38,5 @@ def test_ci_validates_the_production_compose_model():
 
     assert "production-compose:" in workflow
     assert "CONTROL_PLANE_ENV_FILE: /dev/null" in workflow
+    assert "PROVISIONING_AGENT_SOCKET: /run/provisioning-agent/agent.sock" in workflow
     assert "docker compose --file infra/docker/production/docker-compose.yml config --quiet" in workflow

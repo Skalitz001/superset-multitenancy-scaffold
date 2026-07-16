@@ -27,6 +27,9 @@ that record before production exposure.
 - An immutable Caddy image reference, preferably by digest.
 - A Superset image that packages the maintained control-plane security-manager
   module; production configuration refuses to start without it.
+- A separate host-side provisioning-agent service account running as UID 10001,
+  with Docker permissions limited to the approved tenant runtime operations and
+  a private Unix socket.
 - A protected env file outside the repository containing the production
   `Settings` contract from `docs/ENVIRONMENT.md`. The file must include
   `APP_ENV=production`, a non-local PostgreSQL `DATABASE_URL`, `SECRET_BACKEND=vault`,
@@ -50,6 +53,7 @@ export CONTROL_PLANE_IMAGE='registry.example/control-plane@sha256:...'
 export PROXY_IMAGE='caddy@sha256:...'
 export CONTROL_PLANE_ENV_FILE='/run/secrets/control-plane.env'
 export CONTROL_PLANE_HOST='control.example.com'
+export PROVISIONING_AGENT_SOCKET='/run/provisioning-agent/agent.sock'
 
 CONTROL_PLANE_IMAGE="$CONTROL_PLANE_IMAGE" \
 PROXY_IMAGE="$PROXY_IMAGE" \
@@ -66,8 +70,9 @@ docker compose \
 ```
 
 `config` is a review gate. Confirm that the rendered model contains no
-plaintext secret values, no source mounts, no Docker socket mount, and the
-expected immutable image references before running `up`.
+plaintext secret values, no source mounts, no Docker socket mount, the
+read-only provisioning-agent socket mount, and the expected immutable image
+references before running `up`.
 
 CI runs the same Compose model validation with required image references and
 an external env-file path substituted, without pulling or starting services.

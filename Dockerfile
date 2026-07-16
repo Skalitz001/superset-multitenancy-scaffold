@@ -4,7 +4,7 @@ ENV PYTHONDONTWRITEBYTECODE=1     PYTHONUNBUFFERED=1     PYTHONPATH=/app
 
 WORKDIR /app
 
-RUN addgroup --system controlplane     && adduser --system --ingroup controlplane --home /app controlplane
+RUN addgroup --system --gid 10001 controlplane     && adduser --system --uid 10001 --ingroup controlplane --home /app controlplane
 
 COPY requirements-runtime.lock ./
 RUN pip install --no-cache-dir --upgrade pip     && pip install --no-cache-dir -r requirements-runtime.lock

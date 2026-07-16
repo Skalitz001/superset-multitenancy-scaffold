@@ -54,6 +54,8 @@ services:
       options:
         max-size: 10m
         max-file: "5"
+    volumes:
+      - "${PROVISIONING_AGENT_SOCKET:?set the host provisioning-agent socket}:${PROVISIONING_AGENT_SOCKET:?set the container provisioning-agent socket}:ro"
 
   proxy:
     image: "${PROXY_IMAGE:?set an immutable Caddy image reference}"

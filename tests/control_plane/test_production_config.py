@@ -20,6 +20,8 @@ def test_production_settings_reject_development_defaults():
     assert "ALLOWED_DATA_SOURCE_HOSTS" in message
     assert "DATABASE_URL" in message
     assert "TENANT_SUPERSET_VERSION" in message
+    assert "PROVISIONING_AGENT_SOCKET" in message
+    assert "PROVISIONING_AGENT_TOKEN" in message
 
 
 def test_production_settings_accept_non_development_values():
@@ -43,6 +45,8 @@ def test_production_settings_accept_non_development_values():
         allowed_superset_hosts="*.superset.example.com",
         allowed_data_source_hosts="warehouse.example.com",
         trusted_proxy_cidrs="10.0.0.0/8",
+        provisioning_agent_socket="/run/provisioning-agent/agent.sock",
+        provisioning_agent_token="agent-token-value-with-at-least-32-characters",
         tenant_superset_version="3.1.0",
     )
 

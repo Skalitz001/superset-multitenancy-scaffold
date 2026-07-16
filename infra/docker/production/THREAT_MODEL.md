@@ -15,8 +15,9 @@ open items before external production exposure.
   Redis DB-index approach is a residual shared-host risk until dedicated Redis
   routing is deployed.
 - The internet-facing control plane must never receive the raw Docker socket.
-  Provisioning requires a restricted internal agent or an equivalent narrowly
-  scoped socket proxy; the current repository does not yet provide that agent.
+  The repository now provides a restricted Unix-socket agent with a narrow
+  operation allowlist and bearer-token authentication; production deployment
+  still requires a dedicated non-root service account and host-level review.
 - The browser admin portal is not production-authenticated yet. The API-key
   and actor-header path is a development/transition mechanism and is not an
   approved public identity boundary.
@@ -70,7 +71,7 @@ open items before external production exposure.
 | Service token is replayed by another tenant instance | Security context requires matching tenant and registered `provisioning`/`active` instance claims | Automate per-instance issuance, rotation, delivery, and revocation |
 | Control-plane access removal leaves an external Superset account active | Final-role deletion and user/tenant suspension or disablement queue password-free per-instance revoke events; the worker rechecks active user, active tenant, and role state before external calls | Add staging failure/retry drills and verify runtime stop/egress behavior for suspended tenants |
 | Tenant reads another tenant's metadata or secrets | Tenant-scoped queries, dedicated production env files, secret deletion tests | Add concurrent cross-tenant integration tests and per-tenant network/database enforcement |
-| Internet request reaches Docker daemon | Production bundle has no Docker socket and isolates the control-plane network | Deploy and test the restricted provisioning agent/socket proxy |
+| Internet request reaches Docker daemon | Production bundle has no Docker socket; the control-plane receives only a read-only agent socket, and the agent validates bearer tokens, operation names, slugs, ports, and Redis DB bounds | Run the agent under a dedicated non-root account, verify Docker permissions and host firewall policy, and complete staging lifecycle drills |
 | SSRF reaches control-plane or cloud metadata services | Host allowlists, private/link-local/metadata rejection, DNS resolution checks | Enforce matching host/network egress policy on the Docker host |
 | Retry creates duplicate tenant instances | Actor-scoped idempotency records with payload fingerprints, a unique database constraint, and PostgreSQL transaction-scoped allocator locking | Move work to a durable queue and add explicit resource reservation records for non-PostgreSQL or externally managed resources |
 | Secret appears in generated files or logs | Production external env files, redaction, private file permissions, audit payload filtering | Add runtime leak scanning and rotate credentials after incident drills |

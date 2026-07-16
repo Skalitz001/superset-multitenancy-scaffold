@@ -59,6 +59,9 @@ class Settings(BaseSettings):
     allowed_superset_hosts: str = ""
     allowed_private_superset_hosts: str = ""
     allowed_superset_ports: str = "443"
+    provisioning_agent_socket: str = ""
+    provisioning_agent_token: str = ""
+    provisioning_agent_timeout_seconds: int = Field(default=20, ge=1, le=120)
     base_superset_auto_start: bool = True
     base_superset_compose_dir: str = "/home/desktop/superset"
     base_superset_compose_file: str = "docker-compose.yml"
@@ -149,6 +152,14 @@ class Settings(BaseSettings):
                         ip_network(cidr.strip(), strict=False)
             except ValueError:
                 failures.append("TRUSTED_PROXY_CIDRS must contain valid CIDR networks")
+        if not self.provisioning_agent_socket.strip().startswith("/") or any(
+            character in self.provisioning_agent_socket for character in "\r\n"
+        ):
+            failures.append("PROVISIONING_AGENT_SOCKET must be an absolute private Unix-socket path")
+        if len(self.provisioning_agent_token) < 32 or any(
+            character in self.provisioning_agent_token for character in "\r\n"
+        ):
+            failures.append("PROVISIONING_AGENT_TOKEN must contain at least 32 safe characters")
         try:
             ports = {int(value.strip()) for value in self.allowed_superset_ports.split(",") if value.strip()}
         except ValueError:
