@@ -402,6 +402,10 @@ class DockerProvisioner:
             "metadata_db_name": db_name,
             "tenant_proxy_network": getattr(self.settings, "tenant_proxy_network", ""),
             "tenant_network_name": self._tenant_network_name(resource_slug),
+            "tenant_memory_limit": getattr(self.settings, "tenant_memory_limit", "2g"),
+            "tenant_init_cpu_limit": getattr(self.settings, "tenant_init_cpu_limit", 1.0),
+            "tenant_cpu_limit": getattr(self.settings, "tenant_cpu_limit", 2.0),
+            "tenant_pids_limit": getattr(self.settings, "tenant_pids_limit", 512),
         }
 
         # Render docker-compose.tenant.yml.j2 -> docker-compose.yml

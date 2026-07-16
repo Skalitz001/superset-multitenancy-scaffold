@@ -1,6 +1,14 @@
 import pytest
 
-from src.control_plane.app.core.config import Settings
+from src.control_plane.app.core.config import Settings, validate_tenant_memory_limit
+
+
+def test_tenant_memory_quota_is_bounded_and_normalized():
+    assert validate_tenant_memory_limit("768M") == "768m"
+    with pytest.raises(ValueError, match="TENANT_MEMORY_LIMIT"):
+        validate_tenant_memory_limit("64m")
+    with pytest.raises(ValueError, match="TENANT_MEMORY_LIMIT"):
+        validate_tenant_memory_limit("65g")
 
 
 def test_production_settings_reject_development_defaults():

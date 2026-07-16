@@ -21,6 +21,10 @@
 {% set r_port = redis_port | default('6379') %}
 {% set tenant_proxy_network = tenant_proxy_network | default('superset_default', true) %}
 {% set tenant_network_name = tenant_network_name | default("superset-tenant-" ~ slug, true) %}
+{% set tenant_memory = tenant_memory_limit | default("2g", true) %}
+{% set tenant_init_cpu = tenant_init_cpu_limit | default(1.0) %}
+{% set tenant_cpu = tenant_cpu_limit | default(2.0) %}
+{% set tenant_pids = tenant_pids_limit | default(512) %}
 {% set superset_image = image | default('superset-superset:latest') %}
 {% set dev_root = superset_dev_root | default('/home/desktop/superset') %}
 {% set secret_env_file = tenant_secret_env_file | default('/run/control-plane/tenant-secrets/' ~ slug ~ '.env') %}
@@ -45,9 +49,9 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    pids_limit: 512
-    mem_limit: 2g
-    cpus: 1.0
+    pids_limit: {{ tenant_pids }}
+    mem_limit: "{{ tenant_memory }}"
+    cpus: {{ tenant_init_cpu }}
     ulimits:
       nofile:
         soft: 65536
@@ -129,9 +133,9 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    pids_limit: 512
-    mem_limit: 2g
-    cpus: 2.0
+    pids_limit: {{ tenant_pids }}
+    mem_limit: "{{ tenant_memory }}"
+    cpus: {{ tenant_cpu }}
     ulimits:
       nofile:
         soft: 65536
@@ -219,9 +223,9 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    pids_limit: 512
-    mem_limit: 2g
-    cpus: 2.0
+    pids_limit: {{ tenant_pids }}
+    mem_limit: "{{ tenant_memory }}"
+    cpus: {{ tenant_cpu }}
     ulimits:
       nofile:
         soft: 65536

@@ -11,6 +11,21 @@ from src.control_plane.app.core.tenant_routing import (
 )
 
 
+_MEMORY_LIMIT_REFERENCE = re.compile(r"^(?P<value>[1-9][0-9]*)(?P<unit>[kmgt]?)$", re.IGNORECASE)
+_MEMORY_UNITS = {"": 1, "k": 1024, "m": 1024**2, "g": 1024**3, "t": 1024**4}
+
+
+def validate_tenant_memory_limit(value: str) -> str:
+    normalized = value.strip().lower() if isinstance(value, str) else ""
+    match = _MEMORY_LIMIT_REFERENCE.fullmatch(normalized)
+    if not match:
+        raise ValueError("TENANT_MEMORY_LIMIT must be an integer Docker memory limit such as 768m or 2g")
+    size_bytes = int(match.group("value")) * _MEMORY_UNITS[match.group("unit")]
+    if size_bytes < 128 * 1024**2 or size_bytes > 64 * 1024**3:
+        raise ValueError("TENANT_MEMORY_LIMIT must be between 128m and 64g")
+    return normalized
+
+
 IMMUTABLE_IMAGE_REFERENCE = re.compile(r"^[^@\s]+@sha256:[0-9a-f]{64}$")
 
 
@@ -63,6 +78,10 @@ class Settings(BaseSettings):
     tenant_base_domain: str = ""
     tenant_proxy_network: str = ""
     tenant_proxy_container: str = ""
+    tenant_memory_limit: str = "2g"
+    tenant_init_cpu_limit: float = Field(default=1.0, ge=0.1, le=8.0)
+    tenant_cpu_limit: float = Field(default=2.0, ge=0.1, le=8.0)
+    tenant_pids_limit: int = Field(default=512, ge=64, le=4096)
     tenant_redis_host: str = "superset-redis-1"
     tenant_redis_port: str = "6379"
     allowed_data_source_hosts: str = ""
@@ -177,6 +196,10 @@ class Settings(BaseSettings):
             character in self.tenant_runtime_root for character in "\r\n"
         ):
             failures.append("TENANT_RUNTIME_ROOT must be an absolute private path outside the source checkout")
+        try:
+            self.tenant_memory_limit = validate_tenant_memory_limit(self.tenant_memory_limit)
+        except ValueError as exc:
+            failures.append(str(exc))
         try:
             normalize_tenant_base_domain(self.tenant_base_domain)
         except ValueError as exc:

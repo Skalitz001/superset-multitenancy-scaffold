@@ -752,3 +752,29 @@ def test_production_proxy_attachment_requires_a_safe_container_name():
 
     with pytest.raises(RuntimeError, match="TENANT_PROXY_CONTAINER"):
         provisioner._connect_proxy_to_tenant_network("superset-tenant-tenant-a")
+
+
+def test_production_tenant_compose_renders_bounded_resource_quotas():
+    from jinja2 import Environment, FileSystemLoader
+
+    template = Environment(loader=FileSystemLoader("infra/docker")).get_template("docker-compose.tenant.yml.j2")
+    rendered = yaml.safe_load(template.render(
+        tenant_slug="tenant-quota",
+        instance_slug="tenant-quota",
+        instance_slug_under="tenant_quota",
+        production=True,
+        instance_id=7,
+        tenant_network_name="superset-tenant-tenant-quota",
+        tenant_memory_limit="768m",
+        tenant_init_cpu_limit=0.5,
+        tenant_cpu_limit=1.5,
+        tenant_pids_limit=256,
+    ))
+
+    init = rendered["services"]["superset-tenant-quota-init"]
+    web = rendered["services"]["superset-tenant-quota"]
+    worker = rendered["services"]["superset-tenant-quota-worker"]
+    assert all(service["mem_limit"] == "768m" for service in (init, web, worker))
+    assert init["cpus"] == 0.5
+    assert web["cpus"] == worker["cpus"] == 1.5
+    assert all(service["pids_limit"] == 256 for service in (init, web, worker))

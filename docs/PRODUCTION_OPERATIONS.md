@@ -49,6 +49,17 @@ attempting to reproduce them with custom scripts.
 - Central logging, metrics, tracing, alerting, and backups live outside the Docker host.
 - Production images and Compose files are immutable release artifacts identified by digest and source revision.
 
+## Tenant Resource Quotas
+
+Each production tenant Compose project receives validated per-container quotas:
+`TENANT_MEMORY_LIMIT` applies to init, web, and worker services;
+`TENANT_INIT_CPU_LIMIT` applies to initialization; `TENANT_CPU_LIMIT` applies to
+web and worker services; and `TENANT_PIDS_LIMIT` bounds process creation. These
+limits are enforced by the generated Compose model and are not a substitute for
+host-wide capacity planning, monitoring, or a storage quota. The deployment must
+stop placement before the reserved host capacity is exhausted, and higher-risk
+tenants require a separate host or scheduler policy.
+
 ## Capacity Guardrails
 
 MAX_TENANT_INSTANCES defaults to 10 and should be set to the measured host

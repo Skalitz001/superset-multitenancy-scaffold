@@ -100,6 +100,10 @@ in production and consumed by the production Compose mount and worker path.
 | `TENANT_SUPERSET_IMAGE_DIGEST` | No | Immutable production Superset image digest. |
 | `TENANT_METADATA_CREDENTIAL_REF` | Yes | Per-tenant metadata database credential reference. |
 | `MAX_TENANT_INSTANCES` | No | Hard cap on non-deleted tenant Superset instances placed on this host; defaults to 10. |
+| `TENANT_MEMORY_LIMIT` | No | Per-container production memory quota for each tenant init, web, and worker service; bounded to 128m–64g and defaults to 2g. |
+| `TENANT_INIT_CPU_LIMIT` | No | CPU quota for the one-shot tenant init service; bounded to 0.1–8.0 CPUs and defaults to 1.0. |
+| `TENANT_CPU_LIMIT` | No | CPU quota for each tenant web and worker service; bounded to 0.1–8.0 CPUs and defaults to 2.0. |
+| `TENANT_PIDS_LIMIT` | No | Maximum process count for each production tenant service; bounded to 64–4096 and defaults to 512. |
 | `TENANT_REDIS_CREDENTIAL_REF` | Yes | Per-tenant Redis and Celery credential/routing reference. |
 | `SUPERSET_FRAME_ANCESTORS` | No | Explicit production embedding origins used by CSP. |
 
