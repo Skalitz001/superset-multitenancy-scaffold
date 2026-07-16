@@ -39,6 +39,7 @@ attempting to reproduce them with custom scripts.
 - The control plane runs on an internal management network and uses managed PostgreSQL and a managed secret backend.
 - A restricted provisioning agent receives authenticated jobs from the control plane and owns narrowly scoped Docker operations.
 - Each tenant project has dedicated web and worker services, metadata credentials, Celery routing, volumes, and network policy.
+- Production tenant Superset ports bind to `127.0.0.1` only; the TLS reverse proxy is the intended public entry point, so a tenant port must never be published directly on a host interface.
 - Redis, metadata databases, data sources, and the control-plane service API are reachable only through explicit internal or egress rules.
 - Central logging, metrics, tracing, alerting, and backups live outside the Docker host.
 - Production images and Compose files are immutable release artifacts identified by digest and source revision.

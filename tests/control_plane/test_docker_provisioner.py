@@ -265,6 +265,7 @@ def test_production_provisioning_keeps_secrets_in_external_env_file(mock_run, mo
 
     rendered_compose = yaml.safe_load(compose_content)
 
+    assert rendered_compose["services"]["superset-tenant-prod"]["ports"] == ["127.0.0.1:8093:8088"]
     assert set(rendered_compose["services"]) == {
         "superset-tenant-prod-init",
         "superset-tenant-prod",

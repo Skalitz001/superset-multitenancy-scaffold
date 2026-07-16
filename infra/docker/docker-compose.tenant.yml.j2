@@ -127,8 +127,13 @@ services:
         soft: 65536
         hard: 65536
 {% endif %}
+{% if production %}
+    ports:
+      - "127.0.0.1:{{ web_port }}:8088"
+{% else %}
     ports:
       - "{{ web_port }}:8088"
+{% endif %}
     command: ["/app/docker/docker-bootstrap.sh", "app"]
 {% if production %}
     env_file:

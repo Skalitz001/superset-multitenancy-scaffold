@@ -27,9 +27,10 @@ open items before external production exposure.
 | --- | --- | --- |
 | Public client to Caddy | HTTP requests, credentials, cookies | TLS, hostname routing, request limits, security headers, authenticated session before production exposure |
 | Caddy to control plane | Authenticated API traffic and request metadata | Private network, health-gated routing, trusted proxy CIDRs, forwarded-header policy |
+| Host interface to tenant Superset ports | Tenant web traffic | Production tenant Compose binds ports to loopback only; expose tenants through the TLS reverse proxy and host firewall policy |
 | Control plane to PostgreSQL | Users, tenant membership, lifecycle state, audit records, idempotency records | Managed PostgreSQL, least-privilege role, migrations, encrypted transport, backups |
 | Control plane to Vault | Secret references and secret values at use time | Short-lived identity, least-privilege Vault policy, access audit, no values in logs or generated Compose files |
-| Superset service to control plane | Tenant security context and service calls | Audience-bound service credential or mTLS; current shared API key is transitional |
+| Superset service to control plane | Tenant security context and service calls | Audience-bound signed service bearer token with tenant and instance claims; reject legacy shared API keys in production |
 | Tenant runtime to metadata/Redis/data sources | Tenant data and job traffic | Dedicated DB credentials, explicit network/egress policy, tenant allowlists, no metadata-service access |
 | Provisioning agent to Docker | Instance lifecycle commands and generated runtime files | Internal-only agent, allowlisted operations/resources, scoped credential, audit trail, no public socket |
 | Docker host to operators | Images, volumes, secrets, logs, backups | Hardened host, restricted SSH/Docker administration, encrypted storage, centralized audit and recovery |
