@@ -57,6 +57,36 @@ services:
     volumes:
       - "${PROVISIONING_AGENT_SOCKET:?set the host provisioning-agent socket}:${PROVISIONING_AGENT_SOCKET:?set the container provisioning-agent socket}:ro"
 
+  control-plane-worker:
+    image: "${CONTROL_PLANE_IMAGE:?set an immutable control-plane image reference}"
+    env_file:
+      - "${CONTROL_PLANE_ENV_FILE:?set an external protected control-plane env file}"
+    command: ["python", "scripts/provisioning_outbox_worker.py", "--interval-seconds", "5", "--max-consecutive-failures", "5"]
+    depends_on:
+      control-plane-migrate:
+        condition: service_completed_successfully
+    networks:
+      - control-plane
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: 1g
+    cpus: 2.0
+    stop_grace_period: 30s
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+    volumes:
+      - "${PROVISIONING_AGENT_SOCKET:?set the host provisioning-agent socket}:${PROVISIONING_AGENT_SOCKET:?set the container provisioning-agent socket}:ro"
+
   proxy:
     image: "${PROXY_IMAGE:?set an immutable Caddy image reference}"
     environment:

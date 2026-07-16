@@ -33,6 +33,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Maximum events inspected per polling pass (default: 10)",
     )
     parser.add_argument("--once", action="store_true", help="Process one polling pass and exit")
+    parser.add_argument(
+        "--max-consecutive-failures",
+        type=int,
+        default=5,
+        help="Exit after this many consecutive poll failures so the supervisor can restart the worker (default: 5)",
+    )
     return parser
 
 
@@ -44,8 +50,11 @@ def main(argv: list[str] | None = None) -> None:
         parser.error("--interval-seconds must be greater than zero")
     if not 1 <= args.limit <= 100:
         parser.error("--limit must be between 1 and 100")
+    if args.max_consecutive_failures < 1:
+        parser.error("--max-consecutive-failures must be at least one")
 
     stop_requested = Event()
+    consecutive_failures = 0
 
     def request_stop(_signum, _frame) -> None:
         stop_requested.set()
@@ -57,10 +66,12 @@ def main(argv: list[str] | None = None) -> None:
         try:
             dispatched = run_once(limit=args.limit)
         except Exception:
-            log.exception("provisioning_outbox_poll_failed")
-            if args.once:
+            consecutive_failures += 1
+            log.exception("provisioning_outbox_poll_failed", extra={"consecutive_failures": consecutive_failures})
+            if args.once or consecutive_failures >= args.max_consecutive_failures:
                 raise
         else:
+            consecutive_failures = 0
             log.info("provisioning_outbox_poll_complete", extra={"dispatched": dispatched})
 
         if args.once or stop_requested.wait(args.interval_seconds):

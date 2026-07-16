@@ -137,13 +137,13 @@ firewall policy during the staging acceptance drill.
 
 ## Durable Provisioning Worker
 
-Production provisioning is enqueue-only: the ASGI process commits the request and returns, and a dedicated internal worker reclaims and executes pending outbox events. Run the worker in the restricted provisioning-agent environment that has the approved Docker/agent access; do not add it to the public proxy process.
+Production provisioning is enqueue-only: the ASGI process commits the request and returns, and a dedicated internal worker reclaims and executes pending outbox events. The hardened production Compose bundle runs this worker as a private `control-plane-worker` service with no public ports and only the read-only provisioning-agent socket mount. The worker exits after five consecutive poll failures so Compose can restart it; do not place it on the public proxy network.
 
 ```sh
-PYTHONPATH=. python scripts/provisioning_outbox_worker.py --interval-seconds 5
+PYTHONPATH=. python scripts/provisioning_outbox_worker.py --interval-seconds 5 --max-consecutive-failures 5
 ```
 
-Use `--once` for a controlled polling pass during maintenance or recovery. Event claims are atomic, stale processing leases are requeued, and plaintext credentials are loaded only from encrypted pending-secret references. The same worker also delivers final-role Superset access-revocation events. If an instance has no saved admin credential, the event is marked `manual_retry_required` instead of guessing or placing a password in the outbox. The worker delegates Docker operations through the authenticated Unix-socket agent; the worker and public API process must not have Docker socket access.
+Use `--once` for a controlled polling pass during maintenance or recovery. Event claims are atomic, stale processing leases are requeued, and plaintext credentials are loaded only from encrypted pending-secret references. The same worker also delivers final-role Superset access-revocation events. If an instance has no saved admin credential, the event is marked `manual_retry_required` instead of guessing or placing a password in the outbox. The worker delegates Docker operations through the authenticated Unix-socket agent; neither the worker nor public API process may have Docker socket access.
 
 ## Superset Access Revocation
 

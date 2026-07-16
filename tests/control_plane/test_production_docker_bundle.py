@@ -16,9 +16,10 @@ def test_production_bundle_is_separate_and_does_not_expose_control_plane():
     services = config["services"]
     app = services["control-plane"]
     migrate = services["control-plane-migrate"]
+    worker = services["control-plane-worker"]
     proxy = services["proxy"]
 
-    assert set(services) == {"control-plane-migrate", "control-plane", "proxy"}
+    assert set(services) == {"control-plane-migrate", "control-plane", "control-plane-worker", "proxy"}
     assert "ports" not in app
     assert app["networks"] == ["control-plane"]
     assert app["volumes"] == ["${PROVISIONING_AGENT_SOCKET:?set the host provisioning-agent socket}:${PROVISIONING_AGENT_SOCKET:?set the container provisioning-agent socket}:ro"]
@@ -29,6 +30,14 @@ def test_production_bundle_is_separate_and_does_not_expose_control_plane():
     assert migrate["command"] == ["python", "scripts/migrate_db.py"]
     assert migrate["stop_grace_period"] == "30s"
     assert app["stop_grace_period"] == "30s"
+    assert worker["command"] == ["python", "scripts/provisioning_outbox_worker.py", "--interval-seconds", "5", "--max-consecutive-failures", "5"]
+    assert worker["depends_on"]["control-plane-migrate"]["condition"] == "service_completed_successfully"
+    assert worker["networks"] == ["control-plane"]
+    assert "ports" not in worker
+    assert worker["volumes"] == app["volumes"]
+    assert worker["read_only"] is True
+    assert worker["restart"] == "unless-stopped"
+    assert worker["stop_grace_period"] == "30s"
     assert proxy["stop_grace_period"] == "15s"
     assert app["command"][-4:] == ["--timeout-keep-alive", "5", "--timeout-graceful-shutdown", "30"]
     assert proxy["ports"] == ["80:80", "443:443"]

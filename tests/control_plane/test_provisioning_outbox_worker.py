@@ -1,3 +1,4 @@
+import pytest
 from unittest import mock
 
 from scripts import provisioning_outbox_worker as worker
@@ -20,3 +21,13 @@ def test_main_once_runs_one_configured_poll(monkeypatch):
     monkeypatch.setattr(worker, "run_once", run_once)
     worker.main(["--once", "--limit", "7"])
     run_once.assert_called_once_with(limit=7)
+
+
+def test_main_exits_after_bounded_consecutive_poll_failures(monkeypatch):
+    run_once = mock.Mock(side_effect=RuntimeError("database unavailable"))
+    monkeypatch.setattr(worker, "run_once", run_once)
+
+    with pytest.raises(RuntimeError, match="database unavailable"):
+        worker.main(["--interval-seconds", "0.001", "--max-consecutive-failures", "2"])
+
+    assert run_once.call_count == 2

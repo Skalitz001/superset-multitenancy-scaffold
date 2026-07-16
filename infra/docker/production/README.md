@@ -6,10 +6,11 @@ templates. Kubernetes is not required for this deployment mode.
 
 ## Boundary
 
-The bundle runs only the control-plane image and TLS reverse proxy. PostgreSQL,
-Redis, Vault, log storage, metrics, backups, and tenant Superset metadata
-databases are external managed services. No service mounts the Docker socket,
-and the control-plane container is not attached to the public network.
+The bundle runs the control-plane API, a private durable outbox worker, and
+the TLS reverse proxy. PostgreSQL, Redis, Vault, log storage, metrics, backups,
+and tenant Superset metadata databases are external managed services. No service
+mounts the Docker socket, and the control-plane container is not attached to the
+public network.
 
 The bundle does not provide host-level failover or multi-host scheduling. Move
 to a scheduler when measured capacity, host-loss availability, or rollout
@@ -29,7 +30,8 @@ that record before production exposure.
   module; production configuration refuses to start without it.
 - A separate host-side provisioning-agent service account running as UID 10001,
   with Docker permissions limited to the approved tenant runtime operations and
-  a private Unix socket.
+  a private Unix socket. The Compose worker exits after repeated poll failures
+  so `restart: unless-stopped` can recover it.
 - A protected env file outside the repository containing the production
   `Settings` contract from `docs/ENVIRONMENT.md`. The file must include
   `APP_ENV=production`, a non-local PostgreSQL `DATABASE_URL`, `SECRET_BACKEND=vault`,
