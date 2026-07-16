@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     control_plane_service_jwt_keys: str = ""
     control_plane_service_jwt_issuer: str = ""
     control_plane_service_jwt_audience: str = "control-plane-service"
+    control_plane_service_token_ttl_seconds: int = Field(default=900, ge=60, le=86400)
     secret_backend: str = "local"
     secret_encryption_key: str = "dev-secret-encryption-key-change-me"
     secret_encryption_key_version: int = Field(default=1, ge=1, le=1000000)
@@ -105,6 +106,8 @@ class Settings(BaseSettings):
             failures.append("CONTROL_PLANE_SERVICE_JWT_ISSUER must be configured in production")
         if not self.control_plane_service_jwt_audience.strip():
             failures.append("CONTROL_PLANE_SERVICE_JWT_AUDIENCE must be configured in production")
+        if self.control_plane_service_token_ttl_seconds > 3600:
+            failures.append("CONTROL_PLANE_SERVICE_TOKEN_TTL_SECONDS must not exceed 3600 in production")
         if self.secret_backend.strip().lower() != "vault":
             failures.append("SECRET_BACKEND must be vault in production")
         vault_url = urlsplit(self.vault_addr)

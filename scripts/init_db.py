@@ -22,6 +22,7 @@ REQUIRED_TABLES = {
     "provisioning_outbox_events",
     "revoked_sessions",
     "secrets",
+    "service_tokens",
     "instance_health_checks",
     "audit_events",
 }

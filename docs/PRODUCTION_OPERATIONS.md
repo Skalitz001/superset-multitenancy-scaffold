@@ -83,9 +83,27 @@ when the claim matches the requested tenant and the registered instance belongs
 to that tenant in `provisioning` or `active` state. Suspended, disabled, deleted,
 unknown, or cross-tenant instances receive the same not-found response.
 
-The legacy service API-key header remains development-only. Per-instance token
-issuance, delivery, rotation, and revocation must be handled by the approved
-service identity system rather than embedded in Compose files.
+The legacy service API-key header remains development-only. Platform Super Admins
+issue a token for a registered instance with:
+
+```text
+POST /api/v1/instances/{instance_id}/service-token
+POST /api/v1/instances/{instance_id}/service-token/rotate
+```
+
+The first endpoint refuses to overwrite an active credential; the rotate
+endpoint revokes the previous JTI before committing the replacement. The token
+is short-lived, stored through the managed secret backend, returned only in the
+issuance response, and never included in audit payloads or logs. Deliver it
+through the tenant secret path as `CONTROL_PLANE_SERVICE_TOKEN` together with
+the matching `CONTROL_PLANE_INSTANCE_ID`; the Superset caller must send it as
+`X-Control-Plane-Service-Token: Bearer <token>`. Do not put either value in
+Compose YAML, source control, or command-line arguments.
+
+The adjacent Superset integration must consume this token contract before a
+production rollout; its current local-development bridge still uses the
+development API-key shim. Suspended, disabled, deleted, expired, rotated, or
+unknown credentials fail closed at the control plane.
 
 ## Restricted Provisioning Agent
 

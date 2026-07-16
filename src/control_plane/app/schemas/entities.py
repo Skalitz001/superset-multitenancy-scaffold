@@ -277,6 +277,16 @@ class SecretRead(BaseModel):
     rotated_at: datetime | None
 
 
+class ServiceTokenIssueResponse(BaseModel):
+    instance_id: int
+    tenant_id: int
+    token_type: Literal["Bearer"] = "Bearer"
+    token: str
+    expires_at: datetime
+    rotated: bool
+    delivery_note: str = "Deliver this token through the managed tenant secret path; it is returned only once."
+
+
 class InstanceLifecycleUpdate(BaseModel):
     status: Literal["requested", "provisioning", "active", "suspended", "disabled", "deleted"]
 

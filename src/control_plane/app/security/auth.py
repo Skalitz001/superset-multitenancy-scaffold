@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from src.control_plane.app.core.alerting import record_auth_failure
 from src.control_plane.app.core.config import get_settings
 from src.control_plane.app.db.session import get_db
-from src.control_plane.app.models.entities import RevokedSession, Status, User
+from src.control_plane.app.models.entities import RevokedSession, ServiceToken, Status, SupersetInstance, Tenant, User
 
 
 @dataclass(frozen=True)
@@ -49,6 +49,7 @@ def require_control_plane_api_key(
 
 
 def require_service_api_key(
+    db: Session = Depends(get_db),
     service_api_key: str | None = Header(default=None, alias="X-Control-Plane-Service-API-Key"),
     service_token: str | None = Header(default=None, alias="X-Control-Plane-Service-Token"),
 ) -> bool | ServiceIdentity:
@@ -77,6 +78,25 @@ def require_service_api_key(
         if isinstance(instance_id, bool) or not isinstance(instance_id, int) or instance_id <= 0:
             record_auth_failure("missing_service_instance_claim")
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Service token instance claim is required")
+        registered = (
+            db.query(ServiceToken)
+            .join(SupersetInstance, SupersetInstance.id == ServiceToken.instance_id)
+            .join(Tenant, Tenant.id == ServiceToken.tenant_id)
+            .filter(
+                ServiceToken.jti == claims["jti"],
+                ServiceToken.instance_id == instance_id,
+                ServiceToken.tenant_id == SupersetInstance.tenant_id,
+                Tenant.slug == tenant_slug,
+                Tenant.status == Status.active,
+                SupersetInstance.status.in_((Status.provisioning, Status.active)),
+                ServiceToken.revoked_at.is_(None),
+                ServiceToken.expires_at > datetime.now(UTC),
+            )
+            .first()
+        )
+        if not registered:
+            record_auth_failure("unregistered_or_revoked_service_bearer_token")
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid service bearer token")
         return ServiceIdentity(subject=claims["sub"], tenant_slug=tenant_slug, instance_id=instance_id)
     if settings.app_env.lower() in {"prod", "production"}:
         record_auth_failure("legacy_service_api_key_disabled")

@@ -19,7 +19,7 @@ from src.control_plane.app.core.config import get_settings
 from src.control_plane.app.core.metrics import metrics_registry
 from src.control_plane.app.core.request_context import get_request_id, reset_request_id, set_request_id
 from src.control_plane.app.integrations.superset_client import SupersetClient, SupersetClientError, SupersetCredentials
-from src.control_plane.app.models.entities import InstanceHealthCheck, OutboxEvent, PlatformRole, RevokedSession, ProvisioningIdempotencyKey, ProvisioningJob, Secret, Status, SupersetInstance, Tenant, User, UserTenantRole, utc_now
+from src.control_plane.app.models.entities import InstanceHealthCheck, OutboxEvent, PlatformRole, RevokedSession, ProvisioningIdempotencyKey, ProvisioningJob, Secret, ServiceToken, Status, SupersetInstance, Tenant, User, UserTenantRole, utc_now
 from src.control_plane.app.provisioning.docker_provisioner import DockerProvisioner
 from src.control_plane.app.provisioning.local_files import write_tenant_superset_config
 from src.control_plane.app.provisioning.superset import SupersetProvisioner
@@ -36,6 +36,7 @@ from src.control_plane.app.schemas.entities import (
     RoleAssignmentCreate,
     RoleAssignmentRead,
     SecretRead,
+    ServiceTokenIssueResponse,
     SupersetAdminAuthRequest,
     SupersetAdminProbeRequest,
     SupersetAdminSecretCreate,
@@ -64,8 +65,9 @@ from src.control_plane.app.security.hierarchy import ADMIN_RANK, can_assign_role
 from src.control_plane.app.security.redaction import redact_sensitive_text
 from src.control_plane.app.services.audit import record_audit_event
 from src.control_plane.app.services.instance_lifecycle import allowed_instance_transitions
-from src.control_plane.app.services.secrets import bulk_reencrypt_local_secrets, delete_provisioning_admin_secret, delete_secret_reference, load_provisioning_admin_secret, load_superset_admin_secret, store_provisioning_admin_secret, store_superset_admin_secret, store_superset_user_secret
+from src.control_plane.app.services.secrets import bulk_reencrypt_local_secrets, delete_provisioning_admin_secret, delete_secret_reference, load_provisioning_admin_secret, load_superset_admin_secret, store_provisioning_admin_secret, store_superset_admin_secret, store_superset_service_token, store_superset_user_secret
 from src.control_plane.app.services.superset_permission_sync import copy_superset_role_permissions_local
+from src.control_plane.app.security.service_tokens import issue_service_token
 from src.control_plane.app.services.superset_sync import BASE_ROLE_BY_PLATFORM_ROLE, revoke_superset_user_access, sync_control_plane_user_to_superset, tenant_role_name, username_from_email
 
 router = APIRouter()
@@ -228,6 +230,7 @@ def _deprovision_instance_resources(instance: SupersetInstance, tenant: Tenant) 
 
 
 def _delete_instance_secrets(db: Session, instance: SupersetInstance) -> int:
+    _revoke_instance_service_tokens(db, instance.id)
     secrets = db.query(Secret).filter(
         or_(
             and_(
@@ -244,6 +247,14 @@ def _delete_instance_secrets(db: Session, instance: SupersetInstance) -> int:
         delete_secret_reference(secret.ciphertext)
         db.delete(secret)
     return len(secrets)
+
+
+def _revoke_instance_service_tokens(db: Session, instance_id: int) -> int:
+    return (
+        db.query(ServiceToken)
+        .filter(ServiceToken.instance_id == instance_id, ServiceToken.revoked_at.is_(None))
+        .update({ServiceToken.revoked_at: utc_now()}, synchronize_session="fetch")
+    )
 
 
 def _delete_user_instance_secrets(db: Session, *, tenant_id: int, user_id: int) -> int:
@@ -949,6 +960,110 @@ def delete_instance(instance_id: int, db: Session = Depends(get_db), actor: Acto
     return instance
 
 
+def _issue_instance_service_token(
+    instance_id: int,
+    *,
+    rotate: bool,
+    db: Session,
+    actor: Actor,
+) -> ServiceTokenIssueResponse:
+    _require_global_super_admin(db, actor)
+    instance = db.get(SupersetInstance, instance_id)
+    if not instance:
+        raise HTTPException(status_code=404, detail="Instance not found")
+    tenant = _require_instance_context(
+        db,
+        instance,
+        allowed_statuses={Status.provisioning, Status.active},
+    )
+    now = utc_now()
+    current_tokens = (
+        db.query(ServiceToken)
+        .filter(
+            ServiceToken.instance_id == instance.id,
+            ServiceToken.revoked_at.is_(None),
+            ServiceToken.expires_at > now,
+        )
+        .all()
+    )
+    if current_tokens and not rotate:
+        raise HTTPException(status_code=409, detail="An active service token already exists; use the rotate endpoint")
+    issued = None
+    secret = None
+    try:
+        for current in current_tokens:
+            current.revoked_at = now
+        issued = issue_service_token(instance=instance, tenant=tenant, settings=get_settings())
+        secret = store_superset_service_token(
+            db,
+            instance=instance,
+            token=issued.token,
+            actor_user_id=actor.user_id,
+            commit=False,
+        )
+        db.add(
+            ServiceToken(
+                instance_id=instance.id,
+                tenant_id=tenant.id,
+                jti=issued.jti,
+                expires_at=issued.expires_at,
+                created_by=actor.user_id,
+            )
+        )
+        record_audit_event(
+            db,
+            action="service_token.rotated" if current_tokens else "service_token.issued",
+            target_type="superset_instance",
+            target_id=instance.id,
+            actor_user_id=actor.user_id,
+            tenant_id=tenant.id,
+            payload={
+                "instance_id": instance.id,
+                "rotated": bool(current_tokens),
+                "jti_sha256": hashlib.sha256(issued.jti.encode("utf-8")).hexdigest(),
+                "expires_at": issued.expires_at.isoformat(),
+            },
+            commit=False,
+        )
+        db.commit()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        db.rollback()
+        if secret is not None:
+            try:
+                delete_secret_reference(secret.ciphertext)
+            except Exception:
+                log.error("Failed to clean up an uncommitted service-token secret")
+        log.error("Service-token issuance failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Service token could not be issued") from exc
+    return ServiceTokenIssueResponse(
+        instance_id=instance.id,
+        tenant_id=tenant.id,
+        token=issued.token,
+        expires_at=issued.expires_at,
+        rotated=bool(current_tokens),
+    )
+
+
+@router.post("/instances/{instance_id}/service-token", response_model=ServiceTokenIssueResponse, status_code=201, tags=["platform-admin"])
+def issue_instance_service_token(
+    instance_id: int,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    return _issue_instance_service_token(instance_id, rotate=False, db=db, actor=actor)
+
+
+@router.post("/instances/{instance_id}/service-token/rotate", response_model=ServiceTokenIssueResponse, tags=["platform-admin"])
+def rotate_instance_service_token(
+    instance_id: int,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    return _issue_instance_service_token(instance_id, rotate=True, db=db, actor=actor)
+
+
 @router.get("/instances/{instance_id}/health", tags=["tenant-admin"])
 def instance_health(instance_id: int, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     instance = db.get(SupersetInstance, instance_id)
@@ -1052,6 +1167,7 @@ def update_instance_lifecycle(
     docker_action = None
     resource_slug = None
     removed_secrets = 0
+    revoked_service_tokens = 0
     if instance.deployment_type == "docker" and next_status in {Status.active, Status.suspended, Status.disabled, Status.deleted}:
         tenant = db.get(Tenant, instance.tenant_id)
         if not tenant:
@@ -1078,6 +1194,8 @@ def update_instance_lifecycle(
             raise HTTPException(status_code=500, detail=f"Failed to {verb} Docker stack: {exc}") from exc
 
     instance.status = next_status
+    if next_status in {Status.suspended, Status.disabled, Status.deleted}:
+        revoked_service_tokens = _revoke_instance_service_tokens(db, instance.id)
     if next_status == Status.deleted:
         instance.allocated_port = None
         instance.allocated_redis_db = None
@@ -1089,6 +1207,8 @@ def update_instance_lifecycle(
         audit_payload.update({"docker_action": docker_action, "instance_slug": resource_slug})
     if removed_secrets:
         audit_payload["removed_secrets"] = removed_secrets
+    if revoked_service_tokens:
+        audit_payload["revoked_service_tokens"] = revoked_service_tokens
     record_audit_event(
         db,
         action="instance.lifecycle_updated",
@@ -1414,7 +1534,10 @@ def list_secrets(q: str | None = Query(None, min_length=1, max_length=120), limi
     if visible_tenant_ids is not None:
         if not visible_tenant_ids:
             return []
-        query = query.filter(Secret.tenant_id.in_(visible_tenant_ids))
+        query = query.filter(
+            Secret.tenant_id.in_(visible_tenant_ids),
+            Secret.name != "control_plane_service_token",
+        )
     if q:
         pattern = f"%{q}%"
         query = query.filter(or_(Secret.name.ilike(pattern), Secret.target_type.ilike(pattern), Secret.target_id.ilike(pattern)))

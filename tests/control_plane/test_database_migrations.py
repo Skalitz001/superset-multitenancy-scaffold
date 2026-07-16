@@ -22,6 +22,7 @@ TIMESTAMP_COLUMNS = {
     "provisioning_outbox_events": ("available_at", "created_at"),
     "revoked_sessions": ("revoked_at",),
     "secrets": ("created_at", "rotated_at"),
+    "service_tokens": ("created_at",),
     "instance_health_checks": ("checked_at",),
     "audit_events": ("created_at",),
 }
@@ -106,6 +107,21 @@ def test_alembic_baseline_creates_complete_control_plane_schema(tmp_path, monkey
     assert "ix_provisioning_outbox_status_available" in outbox_indexes
     assert "ix_provisioning_outbox_tenant_created" in outbox_indexes
 
+    assert {column["name"] for column in inspector.get_columns("service_tokens")} >= {
+        "instance_id",
+        "tenant_id",
+        "jti",
+        "expires_at",
+        "revoked_at",
+        "created_by",
+    }
+    service_token_indexes = {index["name"] for index in inspector.get_indexes("service_tokens")}
+    assert "ix_service_tokens_instance_active" in service_token_indexes
+    service_token_unique_constraints = {
+        constraint["name"] for constraint in inspector.get_unique_constraints("service_tokens")
+    }
+    assert "uq_service_tokens_jti" in service_token_unique_constraints
+
     assert {column["name"] for column in inspector.get_columns("revoked_sessions")} >= {
         "jti",
         "user_id",
@@ -169,7 +185,7 @@ def test_alembic_baseline_creates_complete_control_plane_schema(tmp_path, monkey
 
     with engine.connect() as connection:
         current_heads, expected_heads = database_schema_revision_state(connection)
-    assert current_heads == expected_heads == ("20260714_0007",)
+    assert current_heads == expected_heads == ("20260716_0008",)
 
 
 def test_alembic_upgrade_and_downgrade_against_postgresql(monkeypatch):
@@ -217,7 +233,7 @@ def test_unmigrated_database_is_not_at_alembic_head(tmp_path, monkeypatch):
         current_heads, expected_heads = database_schema_revision_state(connection)
 
     assert current_heads == ()
-    assert expected_heads == ("20260714_0007",)
+    assert expected_heads == ("20260716_0008",)
 
 
 def test_production_init_refuses_to_create_missing_schema(monkeypatch):

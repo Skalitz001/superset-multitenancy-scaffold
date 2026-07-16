@@ -325,6 +325,47 @@ def store_provisioning_admin_secret(
     return secret
 
 
+def store_superset_service_token(
+    db: Session,
+    *,
+    instance: SupersetInstance,
+    token: str,
+    actor_user_id: int,
+    commit: bool = True,
+) -> Secret:
+    target_type = "superset_instance"
+    target_id = str(instance.id)
+    name = "control_plane_service_token"
+    key_version = _next_secret_version(db, target_type=target_type, target_id=target_id, name=name)
+    storage_ref = _store_secret_payload(
+        identity=f"{target_type}:{target_id}:{name}:{key_version}",
+        local_value=token,
+        values={"token": token},
+    )
+    secret = Secret(
+        tenant_id=instance.tenant_id,
+        target_type=target_type,
+        target_id=target_id,
+        name=name,
+        key_version=key_version,
+        ciphertext=storage_ref,
+        created_by=actor_user_id,
+        rotated_at=datetime.now(UTC),
+    )
+    try:
+        db.add(secret)
+        if commit:
+            db.commit()
+            db.refresh(secret)
+        else:
+            db.flush()
+    except Exception:
+        db.rollback()
+        delete_secret_reference(storage_ref)
+        raise
+    return secret
+
+
 def load_provisioning_admin_secret(db: Session, *, secret_id: int, job_id: int) -> SupersetAdminSecret:
     secret = db.get(Secret, secret_id)
     if not secret or secret.target_type != "provisioning_job" or secret.target_id != str(job_id):

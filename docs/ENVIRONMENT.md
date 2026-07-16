@@ -30,6 +30,7 @@ variables, image layers, and generated tenant directories are not secret stores.
 | `CONTROL_PLANE_SERVICE_API_KEY` | Yes | Legacy service API-key compatibility shim. | Development-only; production service routes reject this header and require a signed service bearer token. |
 | `CONTROL_PLANE_SERVICE_JWT_ISSUER` | No | Required service-token `iss` claim. | Required in production and must match the service identity issuer. |
 | `CONTROL_PLANE_SERVICE_JWT_AUDIENCE` | No | Required service-token `aud` value. | Defaults to `control-plane-service`; service callers must also send `tenant_slug` and positive integer `instance_id` claims. |
+| `CONTROL_PLANE_SERVICE_TOKEN_TTL_SECONDS` | No | Lifetime of newly issued per-instance service bearer tokens. | Defaults to `900`; production rejects values over one hour. Keep the first `CONTROL_PLANE_SERVICE_JWT_KEYS` entry as the active signing key and retain prior entries during rollover. |
 | `SECRET_BACKEND` | No | Secret storage provider. | Must be `vault` in production; `local` is development/legacy-only. |
 | `SECRET_ENCRYPTION_KEY` | Yes | Development-only legacy encryption input. | Never use as the production secret store; migrate legacy rows before enabling Vault-only production. |
 | `VAULT_ADDR` | No | HTTPS address of the Vault server. | Required in production; query strings and fragments are rejected. |
@@ -56,6 +57,10 @@ variables, image layers, and generated tenant directories are not secret stores.
 | `SUPERSET_SECRET_KEY` | Yes | Superset metadata secret encryption/signing key. | Strong, per environment/tenant as appropriate, stored in secret backend. |
 | `PREVIOUS_SECRET_KEY` | Yes | Prior Superset key during rotation. | Required during `superset re-encrypt-secrets` rotation. |
 | `GUEST_TOKEN_JWT_SECRET` | Yes | Guest token signing secret if guest embedding is enabled. | Strong secret from secret backend, or unset if feature disabled. |
+| `CONTROL_PLANE_URL` | No | Control-plane base URL used by the Superset integration. | Use the private service URL in production. |
+| `CONTROL_PLANE_TENANT_SLUG` | No | Tenant slug requested by the Superset integration. | Must match the registered tenant. |
+| `CONTROL_PLANE_INSTANCE_ID` | No | Registered Superset instance identifier bound into the service token. | Required with `CONTROL_PLANE_SERVICE_TOKEN` in production. |
+| `CONTROL_PLANE_SERVICE_TOKEN` | Yes | Short-lived per-instance Bearer credential issued by the control plane. | Deliver through the managed secret path; never put it in Compose YAML, source control, or command-line arguments. |
 | `TENANT_DATABASE_HOST` | No | Metadata DB host for tenant Superset. | Use production PostgreSQL endpoint. |
 | `TENANT_DATABASE_PORT` | No | Metadata DB port. | Usually `5432`. |
 | `TENANT_DATABASE_USER` | Yes | Metadata DB user. | Prefer a separate user per tenant instance. |

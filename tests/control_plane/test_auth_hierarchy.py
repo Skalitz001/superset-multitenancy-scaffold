@@ -12,7 +12,7 @@ from sqlalchemy.pool import StaticPool
 
 from src.control_plane.app.db.session import Base, get_db
 from src.control_plane.app.main import app
-from src.control_plane.app.models.entities import PlatformRole, RevokedSession, Status, Tenant, User, UserTenantRole
+from src.control_plane.app.models.entities import PlatformRole, RevokedSession, Secret, ServiceToken, Status, SupersetInstance, Tenant, User, UserTenantRole
 
 API_HEADERS = {"X-Control-Plane-API-Key": "dev-control-plane-key"}
 
@@ -342,3 +342,84 @@ def test_logout_revokes_unexpired_bearer_session(client, db_session, monkeypatch
         json={"name": "Revoked Tenant", "slug": "revoked-tenant"},
     )
     assert denied.status_code == 401
+
+
+
+def test_super_admin_can_issue_and_rotate_registered_service_token(client, db_session, monkeypatch):
+    data = ids(db_session)
+    instance = SupersetInstance(
+        tenant_id=data["root"],
+        url="https://root.superset.example.com",
+        status=Status.active,
+    )
+    db_session.add(instance)
+    db_session.commit()
+    settings = SimpleNamespace(
+        app_env="development",
+        control_plane_api_key="dev-control-plane-key",
+        control_plane_service_api_key="",
+        control_plane_service_jwt_keys="active:test-service-jwt-secret-value-with-at-least-32-bytes",
+        control_plane_service_jwt_issuer="https://service-issuer.example.com",
+        control_plane_service_jwt_audience="control-plane-service",
+        control_plane_service_token_ttl_seconds=300,
+    )
+    secret_settings = SimpleNamespace(
+        secret_backend="local",
+        secret_encryption_key="service-token-test-encryption-key",
+        secret_encryption_key_version=1,
+        secret_encryption_previous_keys="",
+    )
+    monkeypatch.setattr("src.control_plane.app.api.routes.get_settings", lambda: settings)
+    monkeypatch.setattr("src.control_plane.app.security.auth.get_settings", lambda: settings)
+    monkeypatch.setattr("src.control_plane.app.services.secrets.get_settings", lambda: secret_settings)
+
+    issued = client.post(
+        f"/api/v1/instances/{instance.id}/service-token",
+        headers=headers(data["super"]),
+    )
+    assert issued.status_code == 201
+    first = issued.json()
+    assert first["token_type"] == "Bearer"
+    assert first["token"]
+    assert db_session.query(ServiceToken).count() == 1
+    service_secret = db_session.query(Secret).filter_by(name="control_plane_service_token").one()
+    assert first["token"] not in service_secret.ciphertext
+
+    duplicate = client.post(
+        f"/api/v1/instances/{instance.id}/service-token",
+        headers=headers(data["super"]),
+    )
+    assert duplicate.status_code == 409
+    denied = client.post(
+        f"/api/v1/instances/{instance.id}/service-token/rotate",
+        headers=headers(data["admin"]),
+    )
+    assert denied.status_code == 403
+
+    old_context = client.get(
+        "/api/v1/superset/security-context/root",
+        headers={"X-Control-Plane-Service-Token": f"Bearer {first["token"]}"},
+    )
+    assert old_context.status_code == 200
+
+    rotated = client.post(
+        f"/api/v1/instances/{instance.id}/service-token/rotate",
+        headers=headers(data["super"]),
+    )
+    assert rotated.status_code == 200
+    second = rotated.json()
+    assert second["rotated"] is True
+    assert second["token"] != first["token"]
+    assert db_session.query(ServiceToken).filter(ServiceToken.revoked_at.is_not(None)).count() == 1
+    assert db_session.query(Secret).filter_by(name="control_plane_service_token").count() == 2
+
+    old_context = client.get(
+        "/api/v1/superset/security-context/root",
+        headers={"X-Control-Plane-Service-Token": f"Bearer {first["token"]}"},
+    )
+    new_context = client.get(
+        "/api/v1/superset/security-context/root",
+        headers={"X-Control-Plane-Service-Token": f"Bearer {second["token"]}"},
+    )
+    assert old_context.status_code == 401
+    assert new_context.status_code == 200

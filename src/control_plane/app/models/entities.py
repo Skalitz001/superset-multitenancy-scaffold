@@ -211,6 +211,25 @@ class Secret(Base):
     rotated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class ServiceToken(Base):
+    __tablename__ = "service_tokens"
+    __table_args__ = (
+        UniqueConstraint("jti", name="uq_service_tokens_jti"),
+        Index("ix_service_tokens_instance_active", "instance_id", "revoked_at", "expires_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    instance_id: Mapped[int] = mapped_column(ForeignKey("superset_instances.id", ondelete="RESTRICT"), index=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="RESTRICT"), index=True)
+    jti: Mapped[str] = mapped_column(String(255))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, server_default=func.now()
+    )
+
+
 class InstanceHealthCheck(Base):
     __tablename__ = "instance_health_checks"
     __table_args__ = (Index("ix_instance_health_checks_tenant_checked", "tenant_id", "checked_at"),)

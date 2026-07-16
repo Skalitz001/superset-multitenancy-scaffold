@@ -4,6 +4,7 @@ import hmac
 import json
 import time
 from types import SimpleNamespace
+from datetime import UTC, datetime, timedelta
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -11,7 +12,7 @@ from sqlalchemy.pool import StaticPool
 
 from src.control_plane.app.db.session import Base, get_db
 from src.control_plane.app.main import app
-from src.control_plane.app.models.entities import PlatformRole, Status, SupersetInstance, Tenant
+from src.control_plane.app.models.entities import PlatformRole, ServiceToken, Status, SupersetInstance, Tenant
 
 
 def test_superset_security_context_returns_tenant_role_mapping():
@@ -93,6 +94,15 @@ def test_signed_service_token_is_tenant_and_instance_bound(monkeypatch):
         status=Status.active,
     )
     db.add_all([instance_a, instance_b])
+    db.flush()
+    db.add(
+        ServiceToken(
+            instance_id=instance_a.id,
+            tenant_id=tenant_a.id,
+            jti="service-session-1",
+            expires_at=datetime.now(UTC) + timedelta(minutes=5),
+        )
+    )
     db.commit()
 
     def override_get_db():
@@ -139,7 +149,7 @@ def test_signed_service_token_is_tenant_and_instance_bound(monkeypatch):
             "/api/v1/superset/security-context/tenant-a",
             headers={"X-Control-Plane-Service-Token": f"Bearer {wrong_instance_token}"},
         )
-        assert wrong_instance.status_code == 404
+        assert wrong_instance.status_code == 401
 
         denied_tenant = client.get(
             "/api/v1/superset/security-context/tenant-b",
@@ -154,6 +164,14 @@ def test_signed_service_token_is_tenant_and_instance_bound(monkeypatch):
         assert legacy.status_code == 401
         assert "bearer" in legacy.json()["detail"].lower()
 
+        db.query(ServiceToken).filter(ServiceToken.jti == "service-session-1").one().revoked_at = datetime.now(UTC)
+        db.commit()
+        revoked = client.get(
+            "/api/v1/superset/security-context/tenant-a",
+            headers={"X-Control-Plane-Service-Token": f"Bearer {token}"},
+        )
+        assert revoked.status_code == 401
+        db.query(ServiceToken).filter(ServiceToken.jti == "service-session-1").one().revoked_at = None
         instance_a.status = Status.provisioning
         db.commit()
         provisioning = client.get(
@@ -168,7 +186,7 @@ def test_signed_service_token_is_tenant_and_instance_bound(monkeypatch):
             "/api/v1/superset/security-context/tenant-a",
             headers={"X-Control-Plane-Service-Token": f"Bearer {token}"},
         )
-        assert stale_instance.status_code == 404
+        assert stale_instance.status_code == 401
 
         instance_a.status = Status.active
         tenant_a.status = Status.suspended
@@ -177,7 +195,7 @@ def test_signed_service_token_is_tenant_and_instance_bound(monkeypatch):
             "/api/v1/superset/security-context/tenant-a",
             headers={"X-Control-Plane-Service-Token": f"Bearer {token}"},
         )
-        assert stale_tenant.status_code == 404
+        assert stale_tenant.status_code == 401
     finally:
         db.close()
         app.dependency_overrides.clear()
