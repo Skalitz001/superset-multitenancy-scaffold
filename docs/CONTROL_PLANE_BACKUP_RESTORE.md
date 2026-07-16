@@ -41,6 +41,28 @@ host as PostgreSQL.
 Run this from a trusted backup job host. The destination must be encrypted and
 must have retention and deletion protection configured by the storage owner.
 
+The repository utility below is the preferred implementation. It accepts only a
+PostgreSQL service name and database name, refuses group/world-accessible
+destinations, creates `0600` dump/TOC/checksum artifacts, verifies the custom
+dump with `pg_restore --list`, and removes incomplete artifacts on failure:
+
+```bash
+set -Eeuo pipefail
+umask 077
+
+: "${CONTROL_PLANE_PGSERVICE:?set the protected pg_service.conf entry}"
+: "${CONTROL_PLANE_DATABASE_NAME:?set the control-plane database name}"
+: "${BACKUP_DIR:?set an encrypted backup destination}"
+
+PYTHONPATH=. python scripts/backup_control_plane.py
+```
+
+Expected output names the `backup`, `toc`, and `checksum` artifacts. Upload all
+three as one retention unit.
+
+For environments that cannot run the repository utility, the equivalent
+manual commands are:
+
 ```bash
 set -Eeuo pipefail
 umask 077
@@ -65,10 +87,9 @@ pg_restore --list "${backup_path}" > "${backup_path}.toc"
 sha256sum "${backup_path}" > "${backup_path}.sha256"
 ```
 
-Upload the dump, TOC, and checksum as one retention unit. Verify the uploaded
-object checksum and record the backup timestamp, database server identity,
-Alembic revision, storage object IDs, and job result. The TOC is metadata only;
-do not treat it as a restore.
+Verify the uploaded object checksum and record the backup timestamp, database
+server identity, Alembic revision, storage object IDs, and job result. The TOC
+is metadata only; do not treat it as a restore.
 
 Before the first production schedule and at least once per retention period,
 perform a restore drill using the procedure below. A successful `pg_dump`

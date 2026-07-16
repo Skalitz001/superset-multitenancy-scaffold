@@ -74,6 +74,7 @@ open items before external production exposure.
 | Retry creates duplicate tenant instances | Actor-scoped idempotency records with payload fingerprints, a unique database constraint, and PostgreSQL transaction-scoped allocator locking | Move work to a durable queue and add explicit resource reservation records for non-PostgreSQL or externally managed resources |
 | Secret appears in generated files or logs | Production external env files, redaction, private file permissions, audit payload filtering | Add runtime leak scanning and rotate credentials after incident drills |
 | Host loss destroys service state | Managed-state target and Caddy volume requirements documented | Execute backup/restore and timed host-rebuild drills |
+| Backup artifact is incomplete or exposes database credentials | Repository backup utility uses PGSERVICE without passwords in argv, private artifact permissions, pg_restore TOC verification, checksums, and partial-artifact cleanup | Schedule the utility, verify remote retention, and execute isolated restore drills |
 | Compromised tenant container attacks neighbors | Read-only rootfs, tmpfs, dropped capabilities, no-new-privileges, PID/memory limits | Verify non-root Superset images and add default-deny host/network policy |
 | Production tenant starts without control-plane authorization enforcement | Production tenant config requires the security-manager module and fails closed if it is missing or disabled | Package the maintained module in the immutable image and run real Superset smoke tests |
 
