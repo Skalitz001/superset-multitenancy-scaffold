@@ -315,11 +315,28 @@ def test_production_provisioning_keeps_secrets_in_external_env_file(mock_run, mo
     assert "CONTROL_PLANE_SERVICE_API_KEY:" not in compose_content
     assert "CONTROL_PLANE_INSTANCE_ID: \"42\"" in compose_content
     assert 'os.environ["SUPERSET_METADATA_DATABASE_URI"]' in config_content
+    assert 'tenant_queue = "tenant-prod_default"' in config_content
+    assert 'tenant_broker_key_prefix = "tenant-prod:broker:"' in config_content
+    assert 'tenant_result_key_prefix = "tenant-prod:result:"' in config_content
+    assert 'task_routes = {"*": {"queue": tenant_queue, "routing_key": tenant_queue}}' in config_content
     assert result["superset_secret_key"] is None
     assert result["admin_password"] == secret_values["SUPERSET_ADMIN_PASSWORD"]
     for secret_value in secret_values.values():
         assert secret_value not in compose_content
         assert secret_value not in config_content
+
+
+def test_tenant_configs_use_distinct_celery_namespaces(tmp_path):
+    from jinja2 import Environment, FileSystemLoader
+
+    template = Environment(loader=FileSystemLoader("infra/docker")).get_template("tenant_superset_config.py.j2")
+    first = template.render(tenant_slug="tenant-a", production=True, redis_db=2)
+    second = template.render(tenant_slug="tenant-b", production=True, redis_db=2)
+
+    assert "tenant_queue = \"tenant-a_default\"" in first
+    assert "tenant_queue = \"tenant-b_default\"" in second
+    assert "tenant_broker_key_prefix = \"tenant-b:broker:\"" not in first
+    assert "tenant_result_key_prefix = \"tenant-a:result:\"" not in second
 
 
 def test_production_provisioning_requires_registered_instance_id(tmp_path):

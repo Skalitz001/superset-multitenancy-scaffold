@@ -11,9 +11,10 @@ open items before external production exposure.
   image and a TLS reverse proxy. PostgreSQL, Redis, Vault, telemetry, and
   backups are managed or separately hardened services.
 - Tenant Superset instances share the Docker host, but each tenant receives a
-  dedicated Superset metadata database and database credential. The current
-  Redis DB-index approach is a residual shared-host risk until dedicated Redis
-  routing is deployed.
+  dedicated Superset metadata database and database credential. Generated configs
+  now use tenant-specific Celery queues and broker/result Redis key prefixes; the
+  Redis DB index is still a placement hint, not a security boundary, so dedicated
+  Redis ACLs, network policy, or clusters remain required for higher-risk tenants.
 - The internet-facing control plane must never receive the raw Docker socket.
   The repository now provides a restricted Unix-socket agent with a narrow
   operation allowlist and bearer-token authentication; production deployment
@@ -32,7 +33,7 @@ open items before external production exposure.
 | Control plane to PostgreSQL | Users, tenant membership, lifecycle state, audit records, idempotency records | Managed PostgreSQL, least-privilege role, migrations, encrypted transport, backups |
 | Control plane to Vault | Secret references and secret values at use time | Short-lived identity, least-privilege Vault policy, access audit, no values in logs or generated Compose files |
 | Superset service to control plane | Tenant security context and service calls | Audience-bound signed service bearer token with tenant and instance claims; reject legacy shared API keys in production |
-| Tenant runtime to metadata/Redis/data sources | Tenant data and job traffic | Dedicated DB credentials, explicit network/egress policy, tenant allowlists, no metadata-service access |
+| Tenant runtime to metadata/Redis/data sources | Tenant data and job traffic | Dedicated DB credentials, tenant-specific Celery queues and Redis key prefixes, explicit network/egress policy, tenant allowlists, no metadata-service access |
 | Provisioning agent to Docker | Instance lifecycle commands and generated runtime files | Internal-only agent, allowlisted operations/resources, scoped credential, audit trail, no public socket |
 | Docker host to operators | Images, volumes, secrets, logs, backups | Hardened host, restricted SSH/Docker administration, encrypted storage, centralized audit and recovery |
 
@@ -70,7 +71,7 @@ open items before external production exposure.
 | Forwarded headers bypass or collapse rate-limit source buckets | Rate limits trust X-Forwarded-For only from configured proxy CIDRs and walk the chain right-to-left; untrusted peers are keyed directly | Keep shared edge/Redis enforcement and verify proxy CIDRs in staging after ingress changes |
 | Service token is replayed by another tenant instance | Security context requires a registered JTI, matching tenant and instance claims, active tenant/instance state, and unexpired non-revoked credentials | Deliver the issued token through the managed tenant secret path, update the adjacent Superset consumer, and complete staging rotation/revocation drills |
 | Control-plane access removal leaves an external Superset account active | Final-role deletion and user/tenant suspension or disablement queue password-free per-instance revoke events; the worker rechecks active user, active tenant, and role state before external calls | Add staging failure/retry drills and verify runtime stop/egress behavior for suspended tenants |
-| Tenant reads another tenant's metadata or secrets | Tenant-scoped queries, dedicated production env files, secret deletion tests | Add concurrent cross-tenant integration tests and per-tenant network/database enforcement |
+| Tenant reads another tenant's metadata or secrets | Tenant-scoped queries, dedicated production env files, tenant-specific Celery/Redis namespaces, secret deletion tests | Add concurrent cross-tenant integration tests and per-tenant network/database enforcement |
 | Internet request reaches Docker daemon | Production bundle has no Docker socket; the control-plane receives only a read-only agent socket, and the agent validates bearer tokens, operation names, slugs, ports, and Redis DB bounds | Run the agent under a dedicated non-root account, verify Docker permissions and host firewall policy, and complete staging lifecycle drills |
 | SSRF reaches control-plane or cloud metadata services | Host allowlists, private/link-local/metadata rejection, DNS resolution checks | Enforce matching host/network egress policy on the Docker host |
 | Retry creates duplicate tenant instances | Actor-scoped idempotency records with payload fingerprints, a unique database constraint, and PostgreSQL transaction-scoped allocator locking | Move work to a durable queue and add explicit resource reservation records for non-PostgreSQL or externally managed resources |

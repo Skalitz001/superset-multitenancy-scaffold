@@ -162,6 +162,20 @@ contract. When an instance is replaced, its new resource slug intentionally gets
 new hostname; do not reuse a deleted hostname until DNS, proxy, and tenant runtime
 state have been drained.
 
+## Tenant Redis and Celery Isolation
+
+Generated tenant Superset configs use the tenant resource slug for more than cache
+keys. Each instance gets its own Celery default queue, exchange, and routing key,
+plus distinct Redis broker and result-backend key prefixes. A tenant worker
+therefore consumes only its own routed jobs, and task results do not use another
+tenant instance namespace.
+
+The configured Redis database number remains a placement and capacity setting,
+not a security boundary. Production still requires Redis ACLs, network policy,
+and a separate Redis database or cluster for tenants whose risk class cannot
+share the managed Redis service. Do not treat the queue or prefix controls as a
+replacement for those host/service boundaries.
+
 ## Superset Access Revocation
 
 When a user's final role assignment for a tenant is removed, the control-plane

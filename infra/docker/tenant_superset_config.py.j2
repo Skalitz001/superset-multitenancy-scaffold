@@ -103,7 +103,11 @@ EXPLORE_FORM_DATA_CACHE_CONFIG = {
 
 
 class CeleryConfig:
+    tenant_queue = "{{ slug }}_default"
+    tenant_broker_key_prefix = "{{ slug }}:broker:"
+    tenant_result_key_prefix = "{{ slug }}:result:"
     broker_url = f"redis://{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}"
+    broker_transport_options = {"global_keyprefix": tenant_broker_key_prefix}
     imports = (
         "superset.sql_lab",
         "superset.tasks.scheduler",
@@ -111,6 +115,11 @@ class CeleryConfig:
         "superset.tasks.cache",
     )
     result_backend = f"redis://{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}"
+    result_backend_transport_options = {"global_keyprefix": tenant_result_key_prefix}
+    task_default_queue = tenant_queue
+    task_default_exchange = tenant_queue
+    task_default_routing_key = tenant_queue
+    task_routes = {"*": {"queue": tenant_queue, "routing_key": tenant_queue}}
     worker_prefetch_multiplier = 1
     task_acks_late = True
 
