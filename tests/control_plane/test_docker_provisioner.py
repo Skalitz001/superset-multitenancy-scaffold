@@ -250,6 +250,8 @@ def test_production_provisioning_keeps_secrets_in_external_env_file(mock_run, mo
     monkeypatch.setenv("PROVISIONING_AGENT_SOCKET", "/run/provisioning-agent/agent.sock")
     monkeypatch.setenv("PROVISIONING_AGENT_TOKEN", "agent-token-value-with-at-least-32-characters")
     monkeypatch.setenv("TENANT_SECRET_ENV_DIR", str(secret_dir))
+    runtime_root = tmp_path / "tenant-runtime"
+    monkeypatch.setenv("TENANT_RUNTIME_ROOT", str(runtime_root))
     get_settings.cache_clear()
     try:
         provisioner = DockerProvisioner(template_dir=template_dir, allow_agent_delegation=False)
@@ -300,6 +302,9 @@ def test_production_provisioning_keeps_secrets_in_external_env_file(mock_run, mo
     assert 'DEV_MODE: "false"' in compose_content
     assert 'DEV_MODE: "true"' not in compose_content
     assert "host.docker.internal" not in compose_content
+    assert Path(result["compose_file"]).parent == runtime_root / "tenant-prod"
+    assert Path(result["compose_file"]).parent.stat().st_mode & 0o777 == 0o700
+    assert not (template_dir / "tenants").exists()
     assert "/superset:/app/superset" not in compose_content
     assert "SUPERSET_SECRET_KEY:" not in compose_content
     assert "SUPERSET_METADATA_DATABASE_URI:" not in compose_content
@@ -311,6 +316,14 @@ def test_production_provisioning_keeps_secrets_in_external_env_file(mock_run, mo
         assert secret_value not in compose_content
         assert secret_value not in config_content
 
+
+def test_production_runtime_root_cannot_be_the_source_checkout(tmp_path):
+    provisioner = DockerProvisioner.__new__(DockerProvisioner)
+    provisioner.settings = mock.Mock(app_env="production", tenant_runtime_root=str(Path.cwd()))
+    provisioner.template_dir = tmp_path / "templates"
+
+    with pytest.raises(RuntimeError, match="outside the source checkout"):
+        provisioner._tenant_dir_and_compose_file("tenant-prod")
 
 def _render_production_tenant_config(tmp_path):
     template_dir = tmp_path / "docker"

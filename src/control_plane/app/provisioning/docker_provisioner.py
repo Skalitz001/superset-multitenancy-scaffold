@@ -79,7 +79,22 @@ class DockerProvisioner:
             raise RuntimeError(f"Base Superset shared service startup failed: {detail}") from exc
 
     def _tenant_dir_and_compose_file(self, tenant_slug: str) -> tuple[Path, Path]:
-        tenant_dir = self.template_dir / "tenants" / tenant_slug
+        if self._is_production():
+            runtime_root = Path(self.settings.tenant_runtime_root).expanduser()
+            if not runtime_root.is_absolute():
+                raise RuntimeError("TENANT_RUNTIME_ROOT must be an absolute path")
+            if runtime_root.is_symlink():
+                raise RuntimeError("TENANT_RUNTIME_ROOT must not be a symlink")
+            try:
+                runtime_root.resolve().relative_to(PROJECT_ROOT)
+            except ValueError:
+                pass
+            else:
+                raise RuntimeError("TENANT_RUNTIME_ROOT must be outside the source checkout")
+            ensure_private_directory(runtime_root)
+        else:
+            runtime_root = self.template_dir / "tenants"
+        tenant_dir = runtime_root / tenant_slug
         return tenant_dir, tenant_dir / "docker-compose.yml"
 
     def _is_production(self) -> bool:
@@ -259,7 +274,7 @@ class DockerProvisioner:
         self.create_database_if_not_exists(db_name)
 
         # 2. Render templates and save configuration files
-        tenant_dir = self.template_dir / "tenants" / resource_slug
+        tenant_dir, _ = self._tenant_dir_and_compose_file(resource_slug)
         ensure_private_directory(tenant_dir)
 
         final_secret_key = secret_key or (None if production else secrets.token_hex(32))

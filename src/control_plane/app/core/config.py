@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     tenant_database_user: str = "superset"
     tenant_database_password: str = "superset"
     tenant_secret_env_dir: str = "/run/control-plane/tenant-secrets"
+    tenant_runtime_root: str = ""
     tenant_redis_host: str = "superset-redis-1"
     tenant_redis_port: str = "6379"
     allowed_data_source_hosts: str = ""
@@ -163,6 +164,10 @@ class Settings(BaseSettings):
             character in self.provisioning_agent_token for character in "\r\n"
         ):
             failures.append("PROVISIONING_AGENT_TOKEN must contain at least 32 safe characters")
+        if not self.tenant_runtime_root.strip().startswith("/") or any(
+            character in self.tenant_runtime_root for character in "\r\n"
+        ):
+            failures.append("TENANT_RUNTIME_ROOT must be an absolute private path outside the source checkout")
         try:
             ports = {int(value.strip()) for value in self.allowed_superset_ports.split(",") if value.strip()}
         except ValueError:

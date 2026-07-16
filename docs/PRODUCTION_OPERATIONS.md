@@ -39,6 +39,7 @@ attempting to reproduce them with custom scripts.
 - The control plane runs on an internal management network and uses managed PostgreSQL and a managed secret backend.
 - A restricted provisioning agent receives authenticated jobs from the control plane and owns narrowly scoped Docker operations.
 - Each tenant project has dedicated web and worker services, metadata credentials, Celery routing, volumes, and network policy.
+- The restricted provisioning agent writes generated tenant Compose/config artifacts under `TENANT_RUNTIME_ROOT`, a private host path outside the source checkout; the repository is never the production tenant runtime directory.
 - Production tenant Superset ports bind to `127.0.0.1` only; the TLS reverse proxy is the intended public entry point, so a tenant port must never be published directly on a host interface.
 - Redis, metadata databases, data sources, and the control-plane service API are reachable only through explicit internal or egress rules.
 - Central logging, metrics, tracing, alerting, and backups live outside the Docker host.
@@ -122,6 +123,10 @@ inside the control-plane container. Keep the socket parent directory mode 0700
 and the socket mode 0600. Run the agent with the same numeric UID as the
 container controlplane user (UID 10001), so only that owner can connect. Verify
 the UID and mode with stat during staging instead of widening socket permissions.
+Set `TENANT_RUNTIME_ROOT` to a dedicated host directory outside the source
+checkout. Keep its root and generated tenant directories at mode 0700; the
+agent owns the files and runs Compose from that runtime root. Never mount the
+repository `infra/docker/tenants` directory into a production tenant.
 Rotate the token when the agent service or control-plane deployment is replaced.
 Audit the allowed host account, Docker permissions, tenant runtime root, and
 firewall policy during the staging acceptance drill.

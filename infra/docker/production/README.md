@@ -34,7 +34,9 @@ that record before production exposure.
   `Settings` contract from `docs/ENVIRONMENT.md`. The file must include
   `APP_ENV=production`, a non-local PostgreSQL `DATABASE_URL`, `SECRET_BACKEND=vault`,
   `VAULT_ADDR`, `VAULT_TOKEN`, non-default tenant settings, and the configured
-  Superset destination allowlist.
+  Superset destination allowlist. Set `TENANT_RUNTIME_ROOT` to a private host
+  directory outside the source checkout for generated tenant Compose/config
+  artifacts.
 - DNS for `CONTROL_PLANE_HOST` pointing to the reverse proxy and firewall rules
   allowing only intended TLS/HTTP ingress and operator access.
 - Persistent encrypted storage for the Caddy certificate volumes and external
@@ -70,7 +72,7 @@ docker compose \
 ```
 
 `config` is a review gate. Confirm that the rendered model contains no
-plaintext secret values, no source mounts, no Docker socket mount, the
+plaintext secret values, no repository runtime mounts, no Docker socket mount, the
 read-only provisioning-agent socket mount, and the expected immutable image
 references before running `up`.
 
