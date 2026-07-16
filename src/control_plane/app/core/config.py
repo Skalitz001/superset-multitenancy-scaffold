@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 from src.control_plane.app.core.tenant_routing import (
     normalize_tenant_base_domain,
-    validate_tenant_proxy_network,
+    validate_tenant_proxy_container,
 )
 
 
@@ -62,6 +62,7 @@ class Settings(BaseSettings):
     tenant_runtime_root: str = ""
     tenant_base_domain: str = ""
     tenant_proxy_network: str = ""
+    tenant_proxy_container: str = ""
     tenant_redis_host: str = "superset-redis-1"
     tenant_redis_port: str = "6379"
     allowed_data_source_hosts: str = ""
@@ -181,7 +182,7 @@ class Settings(BaseSettings):
         except ValueError as exc:
             failures.append(str(exc))
         try:
-            validate_tenant_proxy_network(self.tenant_proxy_network)
+            validate_tenant_proxy_container(self.tenant_proxy_container)
         except ValueError as exc:
             failures.append(str(exc))
         try:

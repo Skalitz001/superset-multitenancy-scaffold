@@ -20,6 +20,7 @@
 {% set r_host = redis_host | default('superset-redis-1') %}
 {% set r_port = redis_port | default('6379') %}
 {% set tenant_proxy_network = tenant_proxy_network | default('superset_default', true) %}
+{% set tenant_network_name = tenant_network_name | default("superset-tenant-" ~ slug, true) %}
 {% set superset_image = image | default('superset-superset:latest') %}
 {% set dev_root = superset_dev_root | default('/home/desktop/superset') %}
 {% set secret_env_file = tenant_secret_env_file | default('/run/control-plane/tenant-secrets/' ~ slug ~ '.env') %}
@@ -109,7 +110,11 @@ services:
       - "host.docker.internal:host-gateway"
 {% endif %}
     networks:
+{% if production %}
+      - tenant-private
+{% else %}
       - superset-shared
+{% endif %}
     restart: "no"
 
   superset-{{ slug }}:
@@ -176,7 +181,11 @@ services:
       - "host.docker.internal:host-gateway"
 {% endif %}
     networks:
+{% if production %}
+      - tenant-private
+{% else %}
       - superset-shared
+{% endif %}
     depends_on:
       superset-{{ slug }}-init:
         condition: service_completed_successfully
@@ -264,7 +273,11 @@ services:
       - "host.docker.internal:host-gateway"
 {% endif %}
     networks:
+{% if production %}
+      - tenant-private
+{% else %}
       - superset-shared
+{% endif %}
     depends_on:
       superset-{{ slug }}-init:
         condition: service_completed_successfully
@@ -280,6 +293,12 @@ volumes:
   superset-{{ slug }}-home:
 
 networks:
+{% if production %}
+  tenant-private:
+    name: "{{ tenant_network_name }}"
+    driver: bridge
+{% else %}
   superset-shared:
     external: true
     name: "{{ tenant_proxy_network }}"
+{% endif %}

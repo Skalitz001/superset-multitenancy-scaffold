@@ -39,6 +39,7 @@ def test_production_bundle_is_separate_and_does_not_expose_control_plane():
     assert worker["restart"] == "unless-stopped"
     assert worker["stop_grace_period"] == "30s"
     assert proxy["stop_grace_period"] == "15s"
+    assert proxy["container_name"] == "${TENANT_PROXY_CONTAINER:?set the stable tenant proxy container name}"
     assert app["command"][-4:] == ["--timeout-keep-alive", "5", "--timeout-graceful-shutdown", "30"]
     assert proxy["ports"] == ["80:80", "443:443"]
     assert proxy["depends_on"]["control-plane"]["condition"] == "service_healthy"
@@ -59,7 +60,8 @@ def test_production_bundle_network_and_proxy_configuration_are_restricted():
     assert networks["control-plane"]["internal"] is True
     assert "public" in proxy["networks"]
     assert "control-plane" in proxy["networks"]
-    assert "tenant-proxy" in proxy["networks"]
+    assert proxy["networks"] == ["public", "control-plane"]
+    assert "tenant-proxy" not in networks
     assert "reverse_proxy control-plane:8080" in caddyfile
     assert "*.{$TENANT_BASE_DOMAIN}" in caddyfile
     assert "superset-{http.regexp.tenant.slug}:8088" in caddyfile

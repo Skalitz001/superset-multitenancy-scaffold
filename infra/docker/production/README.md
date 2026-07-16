@@ -44,8 +44,9 @@ that record before production exposure.
 - DNS for `CONTROL_PLANE_HOST` pointing to the reverse proxy and firewall rules
   allowing only intended TLS/HTTP ingress and operator access.
 - A wildcard DNS record for `*.<TENANT_BASE_DOMAIN>` pointing to the same proxy.
-- An external Docker network named by `TENANT_PROXY_NETWORK`, shared only by the
-  proxy and tenant web services; create it before the first deployment.
+- A stable `TENANT_PROXY_CONTAINER` name used by the proxy Compose service and
+  the provisioning agent. The provisioning agent connects only that proxy to each
+  tenant’s private network; tenant stacks never share an east-west network.
 - Persistent encrypted storage for the Caddy certificate volumes and external
   backup/restore verification for all managed state.
 
@@ -64,9 +65,7 @@ export CONTROL_PLANE_ENV_FILE='/run/secrets/control-plane.env'
 export CONTROL_PLANE_HOST='control.example.com'
 export PROVISIONING_AGENT_SOCKET='/run/provisioning-agent/agent.sock'
 export TENANT_BASE_DOMAIN="superset.example.com"
-export TENANT_PROXY_NETWORK="tenant-proxy-network"
-
-docker network create --driver bridge "$TENANT_PROXY_NETWORK" 2>/dev/null || true
+export TENANT_PROXY_CONTAINER="superset-control-plane-production-proxy"
 
 CONTROL_PLANE_IMAGE="$CONTROL_PLANE_IMAGE" \
 PROXY_IMAGE="$PROXY_IMAGE" \

@@ -41,8 +41,9 @@ attempting to reproduce them with custom scripts.
 - Each tenant project has dedicated web and worker services, metadata credentials, Celery routing, volumes, and network policy.
 - The restricted provisioning agent writes generated tenant Compose/config artifacts under `TENANT_RUNTIME_ROOT`, a private host path outside the source checkout; the repository is never the production tenant runtime directory.
 - Production tenant Superset services publish no host ports. The TLS reverse proxy
-  reaches them through the private `TENANT_PROXY_NETWORK` network, and stable URLs
-  use `https://<instance-slug>.<TENANT_BASE_DOMAIN>`. A generated port is only
+  reaches them through a private network created for that instance; the host-side
+  provisioning agent attaches only the proxy to that network. Stable URLs use
+  `https://<instance-slug>.<TENANT_BASE_DOMAIN>`. A generated port is only
   retained as legacy allocation metadata and is never external routing identity.
 - Redis, metadata databases, data sources, and the control-plane service API are reachable only through explicit internal or egress rules.
 - Central logging, metrics, tracing, alerting, and backups live outside the Docker host.
@@ -184,13 +185,14 @@ Production provisioning assigns each instance a stable hostname derived from its
 resource slug, for example `https://tenant-a-12.superset.example.com`. DNS should
 provide a wildcard record for the configured `TENANT_BASE_DOMAIN`. Caddy validates
 the hostname label and resolves the matching `superset-<instance-slug>` service on
-the private `TENANT_PROXY_NETWORK` network. The proxy is the only public entry
-point; tenant Compose services must not publish generated host ports.
+a per-instance private network. The proxy is the only public entry point; tenant
+Compose services must not publish generated host ports, and tenant stacks must
+never join another tenant’s network.
 
-Keep the base domain and network name in the protected production environment
-contract. When an instance is replaced, its new resource slug intentionally gets a
-new hostname; do not reuse a deleted hostname until DNS, proxy, and tenant runtime
-state have been drained.
+Keep the base domain and proxy container name in the protected production
+environment contract. When an instance is replaced, its new resource slug
+intentionally gets a new hostname and private network; do not reuse a deleted
+hostname until DNS, proxy, and tenant runtime state have been drained.
 
 ## Tenant Redis and Celery Isolation
 

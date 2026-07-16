@@ -24,7 +24,7 @@ def test_production_settings_reject_development_defaults():
     assert "PROVISIONING_AGENT_TOKEN" in message
     assert "TENANT_RUNTIME_ROOT" in message
     assert "TENANT_BASE_DOMAIN" in message
-    assert "TENANT_PROXY_NETWORK" in message
+    assert "TENANT_PROXY_CONTAINER" in message
 
 
 def test_production_settings_accept_non_development_values():
@@ -52,7 +52,7 @@ def test_production_settings_accept_non_development_values():
         provisioning_agent_token="agent-token-value-with-at-least-32-characters",
         tenant_runtime_root="/var/lib/control-plane/tenants",
         tenant_base_domain="superset.example.com",
-        tenant_proxy_network="tenant-proxy-network",
+        tenant_proxy_container="superset-control-plane-production-proxy",
         tenant_superset_version="3.1.0",
     )
 
@@ -86,7 +86,7 @@ def test_production_settings_reject_legacy_service_api_key():
             provisioning_agent_token="agent-token-value-with-at-least-32-characters",
             tenant_runtime_root="/var/lib/control-plane/tenants",
             tenant_base_domain="superset.example.com",
-            tenant_proxy_network="tenant-proxy-network",
+            tenant_proxy_container="superset-control-plane-production-proxy",
             tenant_superset_version="3.1.0",
         )
 

@@ -10,7 +10,11 @@ from jinja2 import Environment, FileSystemLoader
 from sqlalchemy.engine import make_url
 
 from src.control_plane.app.core.config import get_settings
-from src.control_plane.app.core.tenant_routing import build_tenant_url
+from src.control_plane.app.core.tenant_routing import (
+    build_tenant_network_name,
+    build_tenant_url,
+    validate_tenant_proxy_container,
+)
 from src.control_plane.app.provisioning.agent_client import ProvisioningAgentClient, ProvisioningAgentError
 from src.control_plane.app.provisioning.private_files import ensure_private_directory, write_private_text
 
@@ -98,6 +102,45 @@ class DockerProvisioner:
             runtime_root = self.template_dir / "tenants"
         tenant_dir = runtime_root / tenant_slug
         return tenant_dir, tenant_dir / "docker-compose.yml"
+
+    def _tenant_network_name(self, resource_slug: str) -> str:
+        if not self._is_production():
+            return getattr(self.settings, "tenant_proxy_network", "") or "superset_default"
+        return build_tenant_network_name(resource_slug)
+
+    def _proxy_container_name(self) -> str:
+        value = getattr(self.settings, "tenant_proxy_container", "")
+        if not isinstance(value, str):
+            value = ""
+        try:
+            return validate_tenant_proxy_container(value)
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from exc
+
+    def _connect_proxy_to_tenant_network(self, network_name: str) -> None:
+        proxy_container = self._proxy_container_name()
+        cmd = ["docker", "network", "connect", network_name, proxy_container]
+        try:
+            subprocess.run(cmd, capture_output=True, text=True, check=True)
+        except subprocess.CalledProcessError as exc:
+            detail = exc.stderr.strip() if exc.stderr else str(exc)
+            lowered = detail.lower()
+            if "already exists" not in lowered and "already connected" not in lowered:
+                raise RuntimeError(f"Failed to attach proxy to tenant network {network_name}: {detail}") from exc
+            log.info("Proxy is already attached to tenant network %s", network_name)
+
+    def _disconnect_proxy_from_tenant_network(self, network_name: str) -> None:
+        proxy_container = self._proxy_container_name()
+        cmd = ["docker", "network", "disconnect", "-f", network_name, proxy_container]
+        try:
+            subprocess.run(cmd, capture_output=True, text=True, check=True)
+        except subprocess.CalledProcessError as exc:
+            detail = exc.stderr.strip() if exc.stderr else str(exc)
+            lowered = detail.lower()
+            if any(marker in lowered for marker in ("not connected", "no such network", "not found")):
+                log.info("Proxy was not attached to tenant network %s", network_name)
+                return
+            raise RuntimeError(f"Failed to detach proxy from tenant network {network_name}: {detail}") from exc
 
     def _is_production(self) -> bool:
         return self.settings.app_env.lower() in {"prod", "production"}
@@ -358,6 +401,7 @@ class DockerProvisioner:
             "metadata_db": db_name,
             "metadata_db_name": db_name,
             "tenant_proxy_network": getattr(self.settings, "tenant_proxy_network", ""),
+            "tenant_network_name": self._tenant_network_name(resource_slug),
         }
 
         # Render docker-compose.tenant.yml.j2 -> docker-compose.yml
@@ -374,6 +418,8 @@ class DockerProvisioner:
 
         # 3. Spin up docker compose stack
         self._run_compose(resource_slug, ["up", "-d"], "Docker Compose up failed")
+        if production:
+            self._connect_proxy_to_tenant_network(self._tenant_network_name(resource_slug))
 
         return {
             "compose_file": str(compose_path),
@@ -402,6 +448,8 @@ class DockerProvisioner:
             ["up", "-d", *services],
             f"Docker Compose start failed for tenant '{tenant_slug}'",
         )
+        if self._is_production():
+            self._connect_proxy_to_tenant_network(self._tenant_network_name(tenant_slug))
 
     def stop(self, tenant_slug: str) -> None:
         """Stop an existing tenant stack while keeping rendered files and volumes."""
@@ -421,6 +469,8 @@ class DockerProvisioner:
             self._call_agent("deprovision", {"resource_slug": tenant_slug})
             return
         tenant_dir, compose_file = self._tenant_dir_and_compose_file(tenant_slug)
+        if self._is_production():
+            self._disconnect_proxy_from_tenant_network(self._tenant_network_name(tenant_slug))
 
         if compose_file.exists():
             cmd = [

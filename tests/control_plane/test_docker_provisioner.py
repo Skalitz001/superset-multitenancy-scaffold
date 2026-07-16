@@ -253,7 +253,7 @@ def test_production_provisioning_keeps_secrets_in_external_env_file(mock_run, mo
     runtime_root = tmp_path / "tenant-runtime"
     monkeypatch.setenv("TENANT_RUNTIME_ROOT", str(runtime_root))
     monkeypatch.setenv("TENANT_BASE_DOMAIN", "superset.example.com")
-    monkeypatch.setenv("TENANT_PROXY_NETWORK", "tenant-proxy-network")
+    monkeypatch.setenv("TENANT_PROXY_CONTAINER", "superset-control-plane-production-proxy")
     get_settings.cache_clear()
     try:
         provisioner = DockerProvisioner(template_dir=template_dir, allow_agent_delegation=False)
@@ -273,7 +273,8 @@ def test_production_provisioning_keeps_secrets_in_external_env_file(mock_run, mo
     rendered_compose = yaml.safe_load(compose_content)
 
     assert "ports" not in rendered_compose["services"]["superset-tenant-prod"]
-    assert rendered_compose["networks"]["superset-shared"]["name"] == "tenant-proxy-network"
+    assert rendered_compose["networks"]["tenant-private"]["name"] == "superset-tenant-tenant-prod"
+    assert "superset-shared" not in rendered_compose["networks"]
     assert result["url"] == "https://tenant-prod.superset.example.com"
     assert set(rendered_compose["services"]) == {
         "superset-tenant-prod-init",
@@ -722,3 +723,32 @@ def test_production_secret_env_file_rejects_invalid_service_token(tmp_path):
 
     with pytest.raises(RuntimeError, match="invalid service token"):
         provisioner._validate_production_secret_env_file(secret_file, expected_instance_id=1)
+
+
+@mock.patch("subprocess.run")
+def test_production_proxy_attachment_is_scoped_to_one_tenant_network(mock_run):
+    provisioner = DockerProvisioner.__new__(DockerProvisioner)
+    provisioner.settings = SimpleNamespace(
+        app_env="production",
+        tenant_proxy_container="superset-control-plane-production-proxy",
+    )
+
+    provisioner._connect_proxy_to_tenant_network("superset-tenant-tenant-a")
+    provisioner._disconnect_proxy_from_tenant_network("superset-tenant-tenant-a")
+
+    assert mock_run.call_args_list[0].args[0] == [
+        "docker", "network", "connect",
+        "superset-tenant-tenant-a", "superset-control-plane-production-proxy",
+    ]
+    assert mock_run.call_args_list[1].args[0] == [
+        "docker", "network", "disconnect", "-f",
+        "superset-tenant-tenant-a", "superset-control-plane-production-proxy",
+    ]
+
+
+def test_production_proxy_attachment_requires_a_safe_container_name():
+    provisioner = DockerProvisioner.__new__(DockerProvisioner)
+    provisioner.settings = SimpleNamespace(app_env="production", tenant_proxy_container="proxy/container")
+
+    with pytest.raises(RuntimeError, match="TENANT_PROXY_CONTAINER"):
+        provisioner._connect_proxy_to_tenant_network("superset-tenant-tenant-a")
