@@ -7,6 +7,7 @@ import shutil
 import subprocess
 from pathlib import Path
 from jinja2 import Environment, FileSystemLoader
+from sqlalchemy.engine import make_url
 
 from src.control_plane.app.core.config import get_settings
 from src.control_plane.app.core.tenant_routing import build_tenant_url
@@ -109,7 +110,13 @@ class DockerProvisioner:
             raise ValueError("Unsafe tenant resource slug for secret env file")
         return secret_dir / f"{resource_slug}.env"
 
-    def _validate_production_secret_env_file(self, secret_env_file: Path, *, expected_instance_id: int) -> None:
+    def _validate_production_secret_env_file(
+        self,
+        secret_env_file: Path,
+        *,
+        expected_instance_id: int,
+        expected_database_name: str | None = None,
+    ) -> None:
         values: dict[str, str] = {}
         for raw_line in secret_env_file.read_text().splitlines():
             line = raw_line.strip()
@@ -143,6 +150,31 @@ class DockerProvisioner:
             raise RuntimeError("Production tenant secret env file contains an invalid service token")
         if isinstance(expected_instance_id, bool) or not isinstance(expected_instance_id, int) or expected_instance_id <= 0:
             raise RuntimeError("Production provisioning requires a registered instance ID")
+        if expected_database_name is None:
+            return
+        metadata_uri = values["SUPERSET_METADATA_DATABASE_URI"]
+        try:
+            metadata_url = make_url(metadata_uri)
+        except Exception as exc:
+            raise RuntimeError("Production tenant metadata URI is invalid") from exc
+        if metadata_url.drivername not in {"postgresql", "postgresql+psycopg", "postgresql+psycopg2"}:
+            raise RuntimeError("Production tenant metadata URI must use PostgreSQL")
+        if not metadata_url.host or not metadata_url.username or not metadata_url.password:
+            raise RuntimeError("Production tenant metadata URI must include a host and dedicated credentials")
+        if metadata_url.database != expected_database_name:
+            raise RuntimeError("Production tenant metadata URI database does not match the registered instance")
+        if metadata_url.host.strip().lower() in {"localhost", "127.0.0.1", "::1", "host.docker.internal"}:
+            raise RuntimeError("Production tenant metadata URI must not target a local host")
+        provisioning_user = getattr(self.settings, "tenant_database_user", "")
+        provisioning_password = getattr(self.settings, "tenant_database_password", "")
+        if not isinstance(provisioning_user, str):
+            provisioning_user = ""
+        if not isinstance(provisioning_password, str):
+            provisioning_password = ""
+        if metadata_url.username.strip().lower() in {"postgres", "superset", provisioning_user.strip().lower()}:
+            raise RuntimeError("Production tenant metadata URI must use a per-instance database user")
+        if metadata_url.password in {"postgres", "superset", "password", provisioning_password}:
+            raise RuntimeError("Production tenant metadata URI must use a per-instance database password")
 
     def _run_compose(self, tenant_slug: str, compose_args: list[str], error_context: str) -> None:
         tenant_dir, compose_file = self._tenant_dir_and_compose_file(tenant_slug)
@@ -247,6 +279,7 @@ class DockerProvisioner:
         """Provision tenant database, render configuration files, and start docker compose stack."""
         resource_slug = instance_slug or tenant_slug
         production = self._is_production()
+        db_name = self._get_safe_db_name(resource_slug)
         if production and (isinstance(instance_id, bool) or not isinstance(instance_id, int) or instance_id <= 0):
             raise RuntimeError("Production provisioning requires a registered instance ID")
         if self._agent_client is not None:
@@ -272,14 +305,17 @@ class DockerProvisioner:
                 pass
             else:
                 raise RuntimeError("Production tenant secret env file must be outside the generated tenant directory")
-            self._validate_production_secret_env_file(secret_env_file, expected_instance_id=instance_id)
+            self._validate_production_secret_env_file(
+                secret_env_file,
+                expected_instance_id=instance_id,
+                expected_database_name=db_name,
+            )
             if not admin_password:
                 raise RuntimeError("Production provisioning requires an explicit Superset admin password")
         log.info(f"Provisioning tenant '{tenant_slug}' as resource '{resource_slug}' on port {port}, redis db {redis_db}")
         self.ensure_base_services_running()
         
         # 1. Create database in shared postgres
-        db_name = self._get_safe_db_name(resource_slug)
         self.create_database_if_not_exists(db_name)
 
         # 2. Render templates and save configuration files

@@ -61,10 +61,11 @@ variables, image layers, and generated tenant directories are not secret stores.
 | `CONTROL_PLANE_TENANT_SLUG` | No | Tenant slug requested by the Superset integration. | Must match the registered tenant. |
 | `CONTROL_PLANE_INSTANCE_ID` | No | Registered Superset instance identifier bound into the service token. | Required with `CONTROL_PLANE_SERVICE_TOKEN` in production. |
 | `CONTROL_PLANE_SERVICE_TOKEN` | Yes | Short-lived per-instance Bearer credential issued by the control plane. | Deliver through the managed secret path; never put it in Compose YAML, source control, or command-line arguments. |
+| `SUPERSET_METADATA_DATABASE_URI` | Yes | Per-instance PostgreSQL URI consumed by the Superset app and worker. | Must name the registered metadata database and use a non-default per-instance username/password; never reuse the provisioning account. |
 | `TENANT_DATABASE_HOST` | No | Metadata DB host for tenant Superset. | Use production PostgreSQL endpoint. |
 | `TENANT_DATABASE_PORT` | No | Metadata DB port. | Usually `5432`. |
-| `TENANT_DATABASE_USER` | Yes | Metadata DB user. | Prefer a separate user per tenant instance. |
-| `TENANT_DATABASE_PASSWORD` | Yes | Metadata DB password. | Secret-manager value; never `superset` or `postgres`. |
+| `TENANT_DATABASE_USER` | Yes | Least-privilege provisioning account used to create tenant metadata databases. | Required in production and must not be `superset` or `postgres`; it is not the runtime tenant user. |
+| `TENANT_DATABASE_PASSWORD` | Yes | Password for the metadata-database provisioning account. | Secret-manager value; never `superset` or `postgres`, and never reuse it in a tenant runtime URI. |
 | `TENANT_SECRET_ENV_DIR` | No | Absolute host directory containing per-tenant runtime env files delivered by the secret system. | Required for production Docker provisioning; keep outside the source checkout and do not generate it from the control plane. |
 | `TENANT_REDIS_HOST` | No | Redis/cache host. | Use production Redis or managed equivalent. |
 | `TENANT_REDIS_PORT` | No | Redis/cache port. | Usually `6379`. |

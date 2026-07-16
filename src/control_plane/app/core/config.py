@@ -140,6 +140,8 @@ class Settings(BaseSettings):
             failures.append("DATABASE_URL must not use default database credentials")
         if self.tenant_database_password in {"", "superset", "postgres"}:
             failures.append("TENANT_DATABASE_PASSWORD must be set to a non-development value")
+        if self.tenant_database_user.strip().lower() in {"", "superset", "postgres"}:
+            failures.append("TENANT_DATABASE_USER must be a dedicated non-development provisioning account")
         if self.base_superset_auto_start:
             failures.append("BASE_SUPERSET_AUTO_START must be disabled in production")
         if not IMMUTABLE_IMAGE_REFERENCE.fullmatch(self.tenant_superset_image.strip()):

@@ -6,6 +6,7 @@ import subprocess
 import sys
 import types
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 import pytest
 import yaml
@@ -238,6 +239,7 @@ def test_production_provisioning_keeps_secrets_in_external_env_file(mock_run, mo
     monkeypatch.setenv("SECRET_BACKEND", "vault")
     monkeypatch.setenv("VAULT_ADDR", "https://vault.example.com")
     monkeypatch.setenv("VAULT_TOKEN", "production-vault-token")
+    monkeypatch.setenv("TENANT_DATABASE_USER", "control-provisioner")
     monkeypatch.setenv("TENANT_DATABASE_PASSWORD", "production-tenant-db-password")
     monkeypatch.setenv("TENANT_SUPERSET_IMAGE", digest)
     monkeypatch.setenv("TENANT_SUPERSET_VERSION", "3.1.0")
@@ -667,6 +669,44 @@ def test_rendered_superset_config_enables_production_security(monkeypatch, tmp_p
     assert module.SUPERSET_LOAD_EXAMPLES is False
     assert module.FLASK_DEBUG is False
     assert module.TALISMAN_CONFIG["content_security_policy"]["frame-ancestors"] == ["'self'", "https://control.example"]
+
+@pytest.mark.parametrize(
+    ("metadata_uri", "message"),
+    [
+        (
+            "postgresql+psycopg2://control-provisioner:tenant-password@metadata-db:5432/superset_tenant_a",
+            "per-instance database user",
+        ),
+        (
+            "postgresql+psycopg2://tenant-user:production-tenant-db-password@metadata-db:5432/superset_tenant_a",
+            "per-instance database password",
+        ),
+        (
+            "postgresql+psycopg2://tenant-user:tenant-password@metadata-db:5432/wrong_database",
+            "does not match",
+        ),
+    ],
+)
+def test_production_secret_env_file_rejects_shared_or_wrong_metadata_credentials(tmp_path, metadata_uri, message):
+    secret_file = tmp_path / "tenant.env"
+    secret_file.write_text("\n".join([
+        "SUPERSET_SECRET_KEY=secret",
+        "SUPERSET_GUEST_TOKEN_JWT_SECRET=guest",
+        f"SUPERSET_METADATA_DATABASE_URI={metadata_uri}",
+        "CONTROL_PLANE_SERVICE_TOKEN=service-token-value-with-at-least-32-characters",
+        "SUPERSET_ADMIN_PASSWORD=admin-password",
+    ]) + "\n")
+    provisioner = DockerProvisioner()
+    provisioner.settings = SimpleNamespace(
+        tenant_database_user="control-provisioner",
+        tenant_database_password="production-tenant-db-password",
+    )
+
+    with pytest.raises(RuntimeError, match=message):
+        provisioner._validate_production_secret_env_file(
+            secret_file, expected_instance_id=1, expected_database_name="superset_tenant_a"
+        )
+
 
 def test_production_secret_env_file_rejects_invalid_service_token(tmp_path):
     secret_file = tmp_path / "tenant.env"
