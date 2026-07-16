@@ -345,6 +345,13 @@ def _render_production_tenant_config(tmp_path):
     ).render(tenant_slug="tenant-prod", production=True, redis_db=2)
 
 
+def _set_production_control_plane_env(monkeypatch):
+    monkeypatch.setenv("CONTROL_PLANE_URL", "http://control-plane:8080")
+    monkeypatch.setenv("CONTROL_PLANE_TENANT_SLUG", "tenant-prod")
+    monkeypatch.setenv("CONTROL_PLANE_INSTANCE_ID", "42")
+    monkeypatch.setenv("CONTROL_PLANE_SERVICE_TOKEN", "service-token-value-with-at-least-32-characters")
+
+
 def test_production_tenant_config_fails_closed_when_security_manager_is_missing(monkeypatch, tmp_path):
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setenv("SUPERSET_SECRET_KEY", "s" * 40)
@@ -354,10 +361,29 @@ def test_production_tenant_config_fails_closed_when_security_manager_is_missing(
         "postgresql+psycopg2://tenant:strong-password@metadata-db:5432/superset_tenant",
     )
     monkeypatch.setenv("ENABLE_CONTROL_PLANE_SECURITY_MANAGER", "true")
+    _set_production_control_plane_env(monkeypatch)
     monkeypatch.setitem(sys.modules, "control_plane_security", None)
 
     rendered = _render_production_tenant_config(tmp_path)
     with pytest.raises(RuntimeError, match="control_plane_security module is required"):
+        exec(compile(rendered, "tenant_superset_config.py", "exec"), {"__name__": "superset_config"})
+
+
+def test_production_tenant_config_fails_closed_when_security_context_is_unavailable(monkeypatch, tmp_path):
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("SUPERSET_SECRET_KEY", "s" * 40)
+    monkeypatch.setenv("SUPERSET_GUEST_TOKEN_JWT_SECRET", "g" * 40)
+    monkeypatch.setenv("SUPERSET_METADATA_DATABASE_URI", "postgresql+psycopg2://tenant:strong-password@metadata-db:5432/superset_tenant")
+    monkeypatch.setenv("ENABLE_CONTROL_PLANE_SECURITY_MANAGER", "true")
+    _set_production_control_plane_env(monkeypatch)
+    security_module = types.ModuleType("control_plane_security")
+    security_module.ControlPlaneSecurityManager = type("ControlPlaneSecurityManager", (), {})
+    security_module.role_mapping_from_context = lambda: {}
+    security_module.load_control_plane_security_context = lambda: {}
+    monkeypatch.setitem(sys.modules, "control_plane_security", security_module)
+
+    rendered = _render_production_tenant_config(tmp_path)
+    with pytest.raises(RuntimeError, match="tenant binding is invalid"):
         exec(compile(rendered, "tenant_superset_config.py", "exec"), {"__name__": "superset_config"})
 
 
@@ -601,6 +627,7 @@ def test_rendered_superset_config_enables_production_security(monkeypatch, tmp_p
     config_path.write_text(rendered)
 
     monkeypatch.setenv("SUPERSET_APP_ENV", "production")
+    _set_production_control_plane_env(monkeypatch)
     monkeypatch.setenv("SUPERSET_SECRET_KEY", "prod-secret-key-value-that-is-long-enough")
     monkeypatch.setenv("SUPERSET_GUEST_TOKEN_JWT_SECRET", "prod-guest-token-secret-value-long-enough")
     monkeypatch.setenv("SUPERSET_METADATA_DATABASE_URI", "postgresql+psycopg2://superset:strong@metadata-db:5432/superset_tenant_prod")
@@ -608,7 +635,7 @@ def test_rendered_superset_config_enables_production_security(monkeypatch, tmp_p
     security_module = types.ModuleType("control_plane_security")
     security_module.ControlPlaneSecurityManager = type("ControlPlaneSecurityManager", (), {})
     security_module.role_mapping_from_context = lambda: {}
-    security_module.load_control_plane_security_context = lambda: {}
+    security_module.load_control_plane_security_context = lambda: {"tenant": {"slug": "tenant-prod"}}
     monkeypatch.setitem(sys.modules, "control_plane_security", security_module)
 
     module = _load_rendered_superset_config(config_path, "prod_superset_config")

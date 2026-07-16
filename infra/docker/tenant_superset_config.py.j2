@@ -151,6 +151,27 @@ ENABLE_CONTROL_PLANE_SECURITY_MANAGER = os.environ.get("ENABLE_CONTROL_PLANE_SEC
 if IS_PRODUCTION and not ENABLE_CONTROL_PLANE_SECURITY_MANAGER:
     raise RuntimeError("ENABLE_CONTROL_PLANE_SECURITY_MANAGER must remain enabled in production")
 
+if IS_PRODUCTION:
+    _control_plane_required = (
+        "CONTROL_PLANE_URL",
+        "CONTROL_PLANE_TENANT_SLUG",
+        "CONTROL_PLANE_INSTANCE_ID",
+        "CONTROL_PLANE_SERVICE_TOKEN",
+    )
+    _control_plane_missing = [name for name in _control_plane_required if not os.environ.get(name, "").strip()]
+    if _control_plane_missing:
+        raise RuntimeError(
+            "Production control-plane integration is missing: " + ", ".join(_control_plane_missing)
+        )
+    try:
+        _control_plane_instance_id = int(os.environ["CONTROL_PLANE_INSTANCE_ID"])
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("CONTROL_PLANE_INSTANCE_ID must be a positive integer in production") from exc
+    if _control_plane_instance_id <= 0:
+        raise RuntimeError("CONTROL_PLANE_INSTANCE_ID must be a positive integer in production")
+    if len(os.environ["CONTROL_PLANE_SERVICE_TOKEN"]) < 32:
+        raise RuntimeError("CONTROL_PLANE_SERVICE_TOKEN is too short for production")
+
 if ENABLE_CONTROL_PLANE_SECURITY_MANAGER:
     try:
         from control_plane_security import ControlPlaneSecurityManager, role_mapping_from_context, load_control_plane_security_context
@@ -160,10 +181,17 @@ if ENABLE_CONTROL_PLANE_SECURITY_MANAGER:
 
         try:
             _context = load_control_plane_security_context()
-            if _context and "feature_flags" in _context:
-                FEATURE_FLAGS.update(_context["feature_flags"])
-        except Exception as e:
-            logger.warning(f"Could not load control plane context: {e}")
+        except Exception as exc:
+            if IS_PRODUCTION:
+                raise RuntimeError("Control-plane security context is unavailable in production") from exc
+            logger.warning(f"Could not load control plane context: {exc}")
+            _context = {}
+        if IS_PRODUCTION:
+            _context_tenant = _context.get("tenant") if isinstance(_context, dict) else None
+            if not isinstance(_context_tenant, dict) or _context_tenant.get("slug") != os.environ["CONTROL_PLANE_TENANT_SLUG"]:
+                raise RuntimeError("Control-plane security context is unavailable or tenant binding is invalid")
+        if _context and "feature_flags" in _context:
+            FEATURE_FLAGS.update(_context["feature_flags"])
 
         logger.info("Control plane integration initialized successfully for tenant: {{ slug }}")
     except ImportError as exc:

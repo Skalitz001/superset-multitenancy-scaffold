@@ -98,10 +98,12 @@ The first endpoint refuses to overwrite an active credential; the rotate
 endpoint revokes the previous JTI before committing the replacement. The token
 is short-lived, stored through the managed secret backend, returned only in the
 issuance response, and never included in audit payloads or logs. Deliver it
-through the tenant secret path as `CONTROL_PLANE_SERVICE_TOKEN` together with
-the matching `CONTROL_PLANE_INSTANCE_ID`; the Superset caller must send it as
-`X-Control-Plane-Service-Token: Bearer <token>`. Do not put either value in
-Compose YAML, source control, or command-line arguments.
+through the tenant secret path as `CONTROL_PLANE_SERVICE_TOKEN` together
+with the matching `CONTROL_PLANE_INSTANCE_ID`; the Superset caller must send it
+as `X-Control-Plane-Service-Token: Bearer <token>`. Do not put either value in
+Compose YAML, source control, or command-line arguments. The generated
+production tenant config refuses startup when either value is missing, malformed,
+or bound to a security context for another tenant.
 
 The adjacent Superset integration must consume this token contract before a
 production rollout; its current local-development bridge still uses the
