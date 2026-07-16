@@ -17,6 +17,10 @@ class UserCreate(BaseModel):
     external_identity_id: str | None = Field(default=None, min_length=1, max_length=255)
 
 
+class UserStatusUpdate(BaseModel):
+    status: Literal["active", "suspended", "disabled"]
+
+
 class UserRead(UserCreate):
     model_config = ConfigDict(from_attributes=True)
     id: int
@@ -29,6 +33,10 @@ class TenantCreate(BaseModel):
     slug: str = Field(min_length=1, max_length=120, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
     parent_tenant_id: int | None = OptionalPositiveId
     owner_user_id: int | None = OptionalPositiveId
+
+
+class TenantStatusUpdate(BaseModel):
+    status: Literal["active", "suspended", "disabled"]
 
 
 class TenantRead(TenantCreate):

@@ -107,6 +107,15 @@ and writes an audit event. Before the external call it rechecks whether a role
 was restored; restored access cancels the stale revoke event. Missing admin
 credentials are retained as an explicit manual-retry condition for operators.
 
+Authenticated lifecycle controls are available at
+PATCH /api/v1/users/{user_id}/status for global Super Admins and
+PATCH /api/v1/tenants/{tenant_id}/status for scoped tenant administrators.
+Moving a user or tenant to suspended or disabled queues revocation for every
+assigned Superset instance and removes control-plane-held user credentials.
+Reactivating the control-plane record never reissues credentials or restores
+Superset roles automatically; an operator must perform an explicit sync or
+credential-issue workflow after access review.
+
 ## Tenant Lifecycle Workflows
 
 ### Provision

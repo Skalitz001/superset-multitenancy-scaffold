@@ -822,6 +822,112 @@ def test_final_role_deletion_removes_only_tenant_user_credentials():
     assert "admin-password" not in events[0].payload_json
 
 
+def _create_status_revocation_fixture():
+    client, db, actor_id, tenant_id = build_client()
+    user = User(email="status-revoke@example.local", display_name="Status Revoke User")
+    role = PlatformRole(name="Status Revoke User", description="", level_rank=10)
+    instance = SupersetInstance(tenant_id=tenant_id, url="http://localhost:8089", status=Status.active)
+    db.add_all([user, role, instance])
+    db.commit()
+    admin_secret = store_superset_admin_secret(
+        db,
+        instance=instance,
+        username="admin",
+        password="admin-password",
+        provider="db",
+        actor_user_id=actor_id,
+    )
+    assignment = UserTenantRole(
+        user_id=user.id,
+        tenant_id=tenant_id,
+        role_id=role.id,
+        assigned_by=actor_id,
+    )
+    credential = Secret(
+        tenant_id=tenant_id,
+        target_type="superset_instance_user",
+        target_id=f"{instance.id}:{user.id}:status",
+        name="superset_user_credentials",
+        ciphertext="credential-ciphertext",
+    )
+    db.add_all([assignment, credential])
+    db.commit()
+    return client, db, actor_id, tenant_id, user, instance, assignment, credential, admin_secret
+
+
+def test_user_status_disable_queues_revocation_and_removes_credentials():
+    client, db, actor_id, tenant_id, user, _instance, assignment, credential, admin_secret = _create_status_revocation_fixture()
+
+    response = client.patch(
+        f"/api/v1/users/{user.id}/status",
+        headers=auth_headers(actor_id),
+        json={"status": "disabled"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "disabled"
+    assert db.get(UserTenantRole, assignment.id) is not None
+    assert db.get(Secret, credential.id) is None
+    event = db.query(OutboxEvent).filter_by(
+        event_type=routes.SUPERSET_ACCESS_REVOCATION_EVENT_TYPE,
+    ).one()
+    assert json.loads(event.payload_json)["admin_secret_id"] == admin_secret.id
+    assert "admin-password" not in event.payload_json
+
+
+def test_tenant_status_suspend_queues_revocation_and_removes_credentials():
+    client, db, actor_id, tenant_id, user, _instance, assignment, credential, admin_secret = _create_status_revocation_fixture()
+
+    response = client.patch(
+        f"/api/v1/tenants/{tenant_id}/status",
+        headers=auth_headers(actor_id),
+        json={"status": "suspended"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "suspended"
+    assert db.get(UserTenantRole, assignment.id) is not None
+    assert db.get(Secret, credential.id) is None
+    events = db.query(OutboxEvent).filter_by(
+        event_type=routes.SUPERSET_ACCESS_REVOCATION_EVENT_TYPE,
+    ).all()
+    target_events = [
+        event
+        for event in events
+        if json.loads(event.payload_json)["user_id"] == user.id
+    ]
+    assert len(target_events) == 1
+    assert json.loads(target_events[0].payload_json)["admin_secret_id"] == admin_secret.id
+
+
+@mock.patch("src.control_plane.app.api.routes.revoke_superset_user_access")
+def test_user_status_revocation_worker_revokes_even_when_role_remains(mock_revoke):
+    client, db, actor_id, _tenant_id, user, _instance, _assignment, _credential, _admin_secret = _create_status_revocation_fixture()
+    mock_revoke.return_value = {
+        "superset_user_id": 44,
+        "disabled": True,
+        "revoked_role_ids": [2, 9],
+    }
+
+    response = client.patch(
+        f"/api/v1/users/{user.id}/status",
+        headers=auth_headers(actor_id),
+        json={"status": "disabled"},
+    )
+    assert response.status_code == 200
+    event = db.query(OutboxEvent).filter_by(
+        event_type=routes.SUPERSET_ACCESS_REVOCATION_EVENT_TYPE,
+    ).one()
+
+    event_id = event.id
+    with mock.patch.object(routes, "SessionLocal", return_value=db):
+        assert routes.dispatch_pending_provisioning_outbox_events(db) == 1
+
+    assert db.get(OutboxEvent, event_id).status == "processed"
+    mock_revoke.assert_called_once()
+    assert db.query(AuditEvent).filter_by(action="superset.user_revoked_automatically").one()
+
+
 def test_delete_role_assignment_removes_assignment_and_audits():
     client, db, actor_id, tenant_id = build_client()
     user = User(email="analyst@example.local", display_name="Analyst")

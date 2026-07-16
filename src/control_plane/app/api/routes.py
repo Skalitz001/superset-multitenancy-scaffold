@@ -54,8 +54,10 @@ from src.control_plane.app.schemas.entities import (
     SupersetUserRevokeResponse,
     TenantCreate,
     TenantRead,
+    TenantStatusUpdate,
     UserCreate,
     UserRead,
+    UserStatusUpdate,
 )
 from src.control_plane.app.security.auth import Actor, ServiceIdentity, get_current_actor, require_service_api_key
 from src.control_plane.app.security.hierarchy import ADMIN_RANK, can_assign_role, can_manage_tenant, get_descendant_tenant_ids, get_highest_scope_rank, has_global_super_admin
@@ -329,6 +331,80 @@ def _queue_superset_access_revocations(
     return event_ids
 
 
+def _queue_user_status_revocations(
+    db: Session,
+    *,
+    user_id: int,
+    actor_user_id: int,
+    status: Status,
+) -> tuple[list[int], int]:
+    tenant_ids = [
+        row[0]
+        for row in (
+            db.query(UserTenantRole.tenant_id)
+            .filter(UserTenantRole.user_id == user_id)
+            .distinct()
+            .all()
+        )
+    ]
+    revocation_event_ids: list[int] = []
+    removed_credentials = 0
+    revocation_key = f"user-status-{status.value}-{secret_gen.token_hex(12)}"
+    for tenant_id in tenant_ids:
+        revocation_event_ids.extend(
+            _queue_superset_access_revocations(
+                db,
+                tenant_id=tenant_id,
+                user_id=user_id,
+                actor_user_id=actor_user_id,
+                revocation_key=revocation_key,
+            )
+        )
+        removed_credentials += _delete_user_instance_secrets(
+            db,
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+    return revocation_event_ids, removed_credentials
+
+
+def _queue_tenant_status_revocations(
+    db: Session,
+    *,
+    tenant_id: int,
+    actor_user_id: int,
+    status: Status,
+) -> tuple[list[int], int]:
+    user_ids = [
+        row[0]
+        for row in (
+            db.query(UserTenantRole.user_id)
+            .filter(UserTenantRole.tenant_id == tenant_id)
+            .distinct()
+            .all()
+        )
+    ]
+    revocation_event_ids: list[int] = []
+    removed_credentials = 0
+    revocation_key = f"tenant-status-{status.value}-{secret_gen.token_hex(12)}"
+    for user_id in user_ids:
+        revocation_event_ids.extend(
+            _queue_superset_access_revocations(
+                db,
+                tenant_id=tenant_id,
+                user_id=user_id,
+                actor_user_id=actor_user_id,
+                revocation_key=revocation_key,
+            )
+        )
+        removed_credentials += _delete_user_instance_secrets(
+            db,
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+    return revocation_event_ids, removed_credentials
+
+
 def _require_instance_context(
     db: Session,
     instance: SupersetInstance,
@@ -591,6 +667,67 @@ def list_users(q: str | None = Query(None, min_length=1, max_length=120), limit:
     return _apply_pagination(query, limit, offset).all()
 
 
+@router.patch("/users/{user_id}/status", response_model=UserRead, tags=["platform-admin"])
+def update_user_status(
+    user_id: int,
+    payload: UserStatusUpdate,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    user = db.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    _require_global_super_admin(db, actor)
+    if user.status == Status.deleted:
+        raise HTTPException(status_code=409, detail="Deleted users cannot be reactivated")
+    next_status = Status(payload.status)
+    if next_status == user.status:
+        return user
+    if next_status != Status.active and has_global_super_admin(db, user.id):
+        active_global_super_admins = (
+            db.query(User.id)
+            .join(UserTenantRole, UserTenantRole.user_id == User.id)
+            .join(PlatformRole, UserTenantRole.role_id == PlatformRole.id)
+            .filter(
+                User.status == Status.active,
+                PlatformRole.level_rank >= 100,
+            )
+            .distinct()
+            .count()
+        )
+        if active_global_super_admins <= 1:
+            raise HTTPException(status_code=409, detail="At least one active global Super Admin is required")
+    revocation_event_ids: list[int] = []
+    removed_credentials = 0
+    if next_status != Status.active:
+        revocation_event_ids, removed_credentials = _queue_user_status_revocations(
+            db,
+            user_id=user.id,
+            actor_user_id=actor.user_id,
+            status=next_status,
+        )
+    previous_status = user.status.value
+    user.status = next_status
+    db.flush()
+    record_audit_event(
+        db,
+        action="user.status_updated",
+        target_type="user",
+        target_id=user.id,
+        actor_user_id=actor.user_id,
+        payload={
+            "previous_status": previous_status,
+            "next_status": next_status.value,
+            "removed_superset_credentials": removed_credentials,
+            "superset_revocation_event_ids": revocation_event_ids,
+        },
+        commit=False,
+    )
+    db.commit()
+    db.refresh(user)
+    return user
+
+
 @router.post("/tenants", response_model=TenantRead, status_code=201, tags=["tenant-admin"])
 def create_tenant(payload: TenantCreate, db: Session = Depends(get_db), actor: Actor = Depends(get_current_actor)):
     if db.query(Tenant).filter(Tenant.slug == payload.slug).first():
@@ -631,6 +768,60 @@ def list_tenants(q: str | None = Query(None, min_length=1, max_length=120), limi
         pattern = f"%{q}%"
         query = query.filter(or_(Tenant.name.ilike(pattern), Tenant.slug.ilike(pattern)))
     return _apply_pagination(query.order_by(Tenant.id), limit, offset).all()
+
+
+@router.patch("/tenants/{tenant_id}/status", response_model=TenantRead, tags=["tenant-admin"])
+def update_tenant_status(
+    tenant_id: int,
+    payload: TenantStatusUpdate,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(get_current_actor),
+):
+    tenant = db.get(Tenant, tenant_id)
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+    _require_tenant_visible(db, actor, tenant)
+    if not can_manage_tenant(db, actor.user_id, tenant.id, minimum_rank=ADMIN_RANK):
+        raise HTTPException(status_code=403, detail="Actor cannot update this tenant")
+    if tenant.status == Status.deleted:
+        raise HTTPException(status_code=409, detail="Deleted tenants cannot be reactivated")
+    next_status = Status(payload.status)
+    if next_status == tenant.status:
+        return tenant
+    if next_status == Status.active and tenant.parent_tenant_id:
+        parent = db.get(Tenant, tenant.parent_tenant_id)
+        if not parent or parent.status != Status.active:
+            raise HTTPException(status_code=409, detail="Parent tenant is not active")
+    revocation_event_ids: list[int] = []
+    removed_credentials = 0
+    if next_status != Status.active:
+        revocation_event_ids, removed_credentials = _queue_tenant_status_revocations(
+            db,
+            tenant_id=tenant.id,
+            actor_user_id=actor.user_id,
+            status=next_status,
+        )
+    previous_status = tenant.status.value
+    tenant.status = next_status
+    db.flush()
+    record_audit_event(
+        db,
+        action="tenant.status_updated",
+        target_type="tenant",
+        target_id=tenant.id,
+        actor_user_id=actor.user_id,
+        tenant_id=tenant.id,
+        payload={
+            "previous_status": previous_status,
+            "next_status": next_status.value,
+            "removed_superset_credentials": removed_credentials,
+            "superset_revocation_event_ids": revocation_event_ids,
+        },
+        commit=False,
+    )
+    db.commit()
+    db.refresh(tenant)
+    return tenant
 
 
 @router.delete("/tenants/{tenant_id}", response_model=TenantRead, tags=["tenant-admin"])
@@ -2344,17 +2535,19 @@ def _execute_superset_access_revocation(event_id: int, task_kwargs: dict) -> Non
     try:
         instance = db.get(SupersetInstance, task_kwargs["instance_id"])
         user = db.get(User, task_kwargs["user_id"])
-        if not instance or not user or instance.status == Status.deleted:
+        tenant = db.get(Tenant, task_kwargs["tenant_id"])
+        if not instance or not user or not tenant or instance.status == Status.deleted:
             return
-        if instance.tenant_id != task_kwargs["tenant_id"]:
+        if instance.tenant_id != task_kwargs["tenant_id"] or tenant.id != instance.tenant_id:
             raise _ManualOutboxRetryRequired(
                 "Superset access revocation event is outside the instance tenant scope"
             )
 
-        # A revoke event may be delivered after an operator restores a role.
+        # A revoke event may be delivered after an operator restores access.
         # Reconcile desired control-plane state before making the destructive
-        # external call.
-        if (
+        # external call.  Inactive users or tenants must still be revoked even
+        # when their role assignment remains in the control plane.
+        has_role_assignment = (
             db.query(UserTenantRole)
             .filter(
                 UserTenantRole.user_id == user.id,
@@ -2362,7 +2555,8 @@ def _execute_superset_access_revocation(event_id: int, task_kwargs: dict) -> Non
             )
             .first()
             is not None
-        ):
+        )
+        if user.status == Status.active and tenant.status == Status.active and has_role_assignment:
             return
 
         admin_secret = (

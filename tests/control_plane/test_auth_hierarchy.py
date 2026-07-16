@@ -205,6 +205,38 @@ def test_global_super_admin_can_bind_active_owner(client, db_session):
     assert response.json()["owner_user_id"] == data["target"]
 
 
+def test_only_global_super_admin_can_change_user_status(client, db_session):
+    data = ids(db_session)
+
+    denied = client.patch(
+        f"/api/v1/users/{data['target']}/status",
+        headers=headers(data["manager"]),
+        json={"status": "disabled"},
+    )
+    assert denied.status_code == 403
+
+    allowed = client.patch(
+        f"/api/v1/users/{data['target']}/status",
+        headers=headers(data["super"]),
+        json={"status": "disabled"},
+    )
+    assert allowed.status_code == 200
+    assert allowed.json()["status"] == "disabled"
+
+
+def test_last_global_super_admin_cannot_be_disabled(client, db_session):
+    actor = ids(db_session)["super"]
+
+    response = client.patch(
+        f"/api/v1/users/{actor}/status",
+        headers=headers(actor),
+        json={"status": "disabled"},
+    )
+
+    assert response.status_code == 409
+    assert "active global Super Admin" in response.json()["detail"]
+
+
 def _jwt_token(subject: str, secret: str, *, issuer: str = "https://issuer.example.com", audience="control-plane", expires_at=None, key_id="active", jti=None) -> str:
     def encode(value):
         return base64.urlsafe_b64encode(json.dumps(value, separators=(",", ":")).encode()).rstrip(b"=").decode()
