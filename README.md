@@ -26,7 +26,8 @@ explicit.
 - Register, provision, suspend, resume, and deprovision Superset instances.
 - Issue, synchronize, and revoke tenant-scoped Superset access.
 - Track provisioning jobs, health checks, audit events, and request IDs.
-- Use Vault-backed secret references and signed tokens in production.
+- Sign in to the production admin portal through OIDC and use revocable browser sessions.
+- Use Vault-backed secret references and signed service tokens in production.
 - Run production provisioning through a durable outbox worker.
 
 ## Quick start
@@ -129,9 +130,9 @@ PYTHONPATH=. .venv/bin/python scripts/provisioning_outbox_worker.py --interval-s
 Local mode uses development credentials, source mounts, generated host ports,
 and direct Docker access. Those are conveniences, not production controls.
 
-The production reference uses a separate Compose bundle, signed human and
-service tokens, PostgreSQL migrations, Vault secret references, immutable image
-digests, restrictive destination allowlists, and a dedicated provisioning
+The production reference uses a separate Compose bundle, OIDC browser sessions,
+signed service tokens, PostgreSQL migrations, Vault secret references,
+immutable image digests, restrictive destination allowlists, and a dedicated provisioning
 worker. Managed state and backups must survive loss of the Docker host.
 
 Read these before any deployment work:

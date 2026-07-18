@@ -90,6 +90,14 @@ security-manager request fails closed until the control plane is reachable and
 returns an active, matching context. Keep the bridge image, generated config,
 and TENANT_SUPERSET_VERSION in the same release evidence record.
 
+## Browser Identity and Sessions
+
+The admin portal uses the OIDC authorization-code flow with PKCE S256, signed state, and nonce validation. Discovery is accepted only from the configured HTTPS issuer, and the authorization, token, and JWKS endpoints must remain on that issuer origin. ID tokens must use RS256 and a unique matching signing key from the provider JWKS.
+
+The callback never creates users. Its verified OIDC `sub` must match the `external_identity_id` of an existing active control-plane user. A successful login creates a short-lived `cp_session` cookie with `HttpOnly`, `SameSite=Lax`, and `Secure` in production. The session expires no later than the upstream ID token. Logout adds its JTI to the revocation table and removes the cookie; rotate the first `CONTROL_PLANE_JWT_KEYS` entry to change the active signing key while retaining old entries until their sessions expire.
+
+Register the exact HTTPS callback `/api/v1/auth/oidc/callback` with the provider. Before external exposure, exercise login, logout, expiration, signing-key rollover, inactive-user rejection, provider outage, and reverse-proxy Host handling against the staging identity provider. Repository tests validate protocol and failure behavior but are not staging evidence.
+
 ## Request Identity and Rate Limits
 
 The control-plane middleware keys its high-cost route limits by the direct network

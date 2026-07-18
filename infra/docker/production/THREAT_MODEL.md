@@ -19,9 +19,9 @@ open items before external production exposure.
   The repository now provides a restricted Unix-socket agent with a narrow
   operation allowlist and bearer-token authentication; production deployment
   still requires a dedicated non-root service account and host-level review.
-- The browser admin portal is not production-authenticated yet. The API-key
-  and actor-header path is a development/transition mechanism and is not an
-  approved public identity boundary.
+- The browser admin portal uses OIDC authorization code with PKCE and a
+  revocable control-plane session. API-key and actor headers remain local-only;
+  the external provider integration still requires staging acceptance evidence.
 
 ## Trust Boundaries
 
@@ -66,8 +66,8 @@ open items before external production exposure.
 
 | Threat | Current control/evidence | Residual action |
 | --- | --- | --- |
-| Browser impersonates an actor by changing a header | Active-state and scope checks; constant-time service-key comparison | Replace transition headers with OIDC/SAML sessions, CSRF protection, and service-auth separation |
-| Cross-site browser submits a state-changing control-plane request | Unsafe API writes reject mismatched, null, or malformed Origin/Referer values; authenticated non-browser clients without browser metadata remain supported | Complete OIDC/SAML session integration and browser acceptance tests, including reverse-proxy Host preservation |
+| Browser impersonates an actor by changing a header | Production ignores actor headers and requires a signed session created from a verified OIDC code flow; the external subject must map to an active user | Exercise the real provider, session rollover, inactive-user rejection, and logout revocation in staging |
+| Cross-site browser submits a state-changing control-plane request | Secure HttpOnly SameSite session cookies, same-origin Origin/Referer enforcement, and a matching CSRF header/cookie on unsafe browser writes | Complete browser acceptance tests through the production reverse proxy, including Host preservation |
 | Forwarded headers bypass or collapse rate-limit source buckets | Rate limits trust X-Forwarded-For only from configured proxy CIDRs and walk the chain right-to-left; untrusted peers are keyed directly | Keep shared edge/Redis enforcement and verify proxy CIDRs in staging after ingress changes |
 | Service token is replayed by another tenant instance | Security context requires a registered JTI, matching tenant and instance claims, active tenant/instance state, and unexpired non-revoked credentials | Deliver the issued token through the managed tenant secret path, update the adjacent Superset consumer, and complete staging rotation/revocation drills |
 | Control-plane access removal leaves an external Superset account active | Final-role deletion and user/tenant suspension or disablement queue password-free per-instance revoke events; the worker rechecks active user, active tenant, and role state before external calls | Add staging failure/retry drills and verify runtime stop/egress behavior for suspended tenants |

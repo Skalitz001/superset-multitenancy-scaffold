@@ -52,6 +52,14 @@ class Settings(BaseSettings):
     control_plane_jwt_keys: str = ""
     control_plane_jwt_issuer: str = ""
     control_plane_jwt_audience: str = ""
+    oidc_enabled: bool = False
+    oidc_issuer_url: str = ""
+    oidc_client_id: str = ""
+    oidc_client_secret: str = ""
+    oidc_redirect_uri: str = ""
+    oidc_scopes: str = "openid profile email"
+    oidc_http_timeout_seconds: int = Field(default=5, ge=1, le=30)
+    oidc_session_ttl_seconds: int = Field(default=3600, ge=300, le=28800)
     control_plane_service_jwt_keys: str = ""
     control_plane_service_jwt_issuer: str = ""
     control_plane_service_jwt_audience: str = "control-plane-service"
@@ -120,6 +128,37 @@ class Settings(BaseSettings):
             failures.append("CONTROL_PLANE_JWT_ISSUER must be configured in production")
         if not self.control_plane_jwt_audience.strip():
             failures.append("CONTROL_PLANE_JWT_AUDIENCE must be configured in production")
+        if not self.oidc_enabled:
+            failures.append("OIDC_ENABLED must be true in production")
+        oidc_issuer = urlsplit(self.oidc_issuer_url)
+        if (
+            oidc_issuer.scheme != "https"
+            or not oidc_issuer.netloc
+            or oidc_issuer.username
+            or oidc_issuer.password
+            or oidc_issuer.query
+            or oidc_issuer.fragment
+            or oidc_issuer.hostname in {"localhost", "127.0.0.1", "::1"}
+        ):
+            failures.append("OIDC_ISSUER_URL must be a non-local HTTPS issuer without credentials, query, or fragment data")
+        oidc_redirect = urlsplit(self.oidc_redirect_uri)
+        if (
+            oidc_redirect.scheme != "https"
+            or not oidc_redirect.netloc
+            or oidc_redirect.username
+            or oidc_redirect.password
+            or oidc_redirect.query
+            or oidc_redirect.fragment
+            or oidc_redirect.path != "/api/v1/auth/oidc/callback"
+        ):
+            failures.append("OIDC_REDIRECT_URI must be the public HTTPS /api/v1/auth/oidc/callback URL")
+        if not self.oidc_client_id.strip():
+            failures.append("OIDC_CLIENT_ID must be configured in production")
+        if len(self.oidc_client_secret) < 16 or any(character in self.oidc_client_secret for character in "\r\n"):
+            failures.append("OIDC_CLIENT_SECRET must contain at least 16 safe characters")
+        oidc_scopes = {scope for scope in self.oidc_scopes.split() if scope}
+        if "openid" not in oidc_scopes:
+            failures.append("OIDC_SCOPES must include openid")
         service_jwt_entries = [entry.strip() for entry in self.control_plane_service_jwt_keys.split(",") if entry.strip()]
         if not service_jwt_entries:
             failures.append("CONTROL_PLANE_SERVICE_JWT_KEYS must contain at least one signing key")

@@ -17,13 +17,27 @@ def test_admin_portal_serves_static_shell():
     assert "Admin connection" not in response.text
 
 
-def test_admin_portal_uses_admin_confirmations_asset_version():
+def test_admin_portal_uses_oidc_session_asset_version():
     client = TestClient(app)
     response = client.get("/admin")
 
     assert response.status_code == 200
-    assert "/static/admin/app.js?v=20260704-admin-confirmations" in response.text
-    assert "/static/admin/styles.css?v=20260704-admin-confirmations" in response.text
+    assert "/static/admin/app.js?v=20260718-oidc-session" in response.text
+    assert "/static/admin/styles.css?v=20260718-oidc-session" in response.text
+
+
+def test_admin_portal_uses_cookie_session_and_local_only_development_fallback():
+    root = Path(__file__).resolve().parents[2]
+    index_html = (root / "src/control_plane/app/static/admin/index.html").read_text()
+    app_js = (root / "src/control_plane/app/static/admin/app.js").read_text()
+    auth_headers = app_js.split("function authHeaders()", 1)[1].split("async function api", 1)[0]
+
+    assert 'id="logoutButton"' in index_html
+    assert 'credentials: "same-origin"' in app_js
+    assert 'api("/auth/session")' in app_js
+    assert '/api/v1/auth/oidc/login?next=/admin' in app_js
+    assert '["localhost", "127.0.0.1", "::1"]' in app_js
+    assert 'dev-control-plane-key' not in auth_headers
 
 
 def test_launch_access_frontend_preserves_generated_credentials_during_refresh():

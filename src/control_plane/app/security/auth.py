@@ -7,7 +7,7 @@ import json
 import time
 from secrets import compare_digest
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Cookie, Depends, Header, HTTPException, status
 from sqlalchemy.orm import Session
 
 from src.control_plane.app.core.alerting import record_auth_failure
@@ -230,6 +230,7 @@ def get_current_actor(
     api_key: str | None = Header(default=None, alias="X-Control-Plane-API-Key"),
     actor_user_id: int | None = Header(default=None, alias="X-Actor-User-Id"),
     authorization: str | None = Header(default=None, alias="Authorization"),
+    browser_session: str | None = Cookie(default=None, alias="cp_session"),
 ) -> Actor:
     settings = get_settings()
     if authorization is not None:
@@ -238,9 +239,11 @@ def get_current_actor(
             record_auth_failure("invalid_authorization_header")
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Bearer authorization is required")
         return _actor_from_signed_token(db, token.strip(), settings)
+    if browser_session is not None:
+        return _actor_from_signed_token(db, browser_session, settings)
     if settings.app_env.lower() in {"prod", "production"}:
-        record_auth_failure("missing_bearer_token")
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Bearer authorization is required")
+        record_auth_failure("missing_browser_or_bearer_session")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authenticated session is required")
     require_control_plane_api_key(api_key)
     if actor_user_id is None:
         record_auth_failure("missing_actor_user_id")

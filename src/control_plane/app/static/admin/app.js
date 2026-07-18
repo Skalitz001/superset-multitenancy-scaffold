@@ -12,6 +12,7 @@ const state = {
   health: [],
   assets: { databases: [], datasets: [], charts: [] },
   tableViews: {},
+  actor: null,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -20,7 +21,7 @@ const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 /* ─── Auth ────────────────────────────────────────────── */
 
 function currentActorId() {
-  return Number(localStorage.getItem("cp_actor_user_id") || "1");
+  return Number(state.actor?.id || localStorage.getItem("cp_actor_user_id") || "0");
 }
 
 function requestId() {
@@ -29,10 +30,12 @@ function requestId() {
 }
 
 function authHeaders() {
-  return {
-    "X-Control-Plane-API-Key": localStorage.getItem("cp_api_key") || "dev-control-plane-key",
-    "X-Actor-User-Id": String(currentActorId()),
-  };
+  const apiKey = localStorage.getItem("cp_api_key");
+  const actorId = localStorage.getItem("cp_actor_user_id");
+  return apiKey && actorId ? {
+    "X-Control-Plane-API-Key": apiKey,
+    "X-Actor-User-Id": actorId,
+  } : {};
 }
 
 function csrfToken() {
@@ -133,7 +136,7 @@ async function api(path, options = {}) {
     const token = csrfToken();
     if (token) headers["X-CSRF-Token"] = token;
   }
-  const response = await fetch(`/api/v1${path}`, { ...options, headers, cache: "no-store" });
+  const response = await fetch(`/api/v1${path}`, { ...options, headers, cache: "no-store", credentials: "same-origin" });
   const text = await response.text();
   let body = null;
   try { body = text ? JSON.parse(text) : null; } catch { body = text; }
@@ -922,6 +925,14 @@ function wireNavigation() {
 /* ─── Wire Forms ──────────────────────────────────────── */
 
 function wireForms() {
+  const logoutButton = $("#logoutButton");
+  if (logoutButton) {
+    logoutButton.addEventListener("click", async () => {
+      await api("/auth/logout", { method: "POST" });
+      window.location.assign("/api/v1/auth/oidc/login?next=/admin");
+    });
+  }
+
   $("#launchAccessForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     await run("Creating login and launch link", async () => {
@@ -1131,16 +1142,32 @@ function closeDrawer(id) {
 
 /* ─── Auth Init ───────────────────────────────────────── */
 
-function initAuth() {
-  if (!localStorage.getItem("cp_api_key")) localStorage.setItem("cp_api_key", "dev-control-plane-key");
-  if (!localStorage.getItem("cp_actor_user_id")) localStorage.setItem("cp_actor_user_id", "1");
+async function initAuth() {
+  try {
+    state.actor = await api("/auth/session");
+  } catch (error) {
+    const localDevelopment = ["localhost", "127.0.0.1", "::1"].includes(window.location.hostname);
+    if (error.status === 401 && localDevelopment) {
+      localStorage.setItem("cp_api_key", "dev-control-plane-key");
+      localStorage.setItem("cp_actor_user_id", "1");
+      state.actor = await api("/auth/session");
+    } else if (error.status === 401) {
+      window.location.assign("/api/v1/auth/oidc/login?next=/admin");
+      return false;
+    } else {
+      throw error;
+    }
+  }
+  const logoutButton = $("#logoutButton");
+  if (logoutButton) logoutButton.hidden = state.actor?.auth_mode !== "browser_session";
   renderOperatorProfile();
+  return true;
 }
 
 /* ─── Boot ────────────────────────────────────────────── */
 
 window.addEventListener("DOMContentLoaded", async () => {
-  initAuth();
+  if (!await initAuth()) return;
   wireNavigation();
   wireTableActions();
   wireDrawers();

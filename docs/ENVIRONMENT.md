@@ -22,10 +22,18 @@ variables, image layers, and generated tenant directories are not secret stores.
 | `DATABASE_POOL_RECYCLE_SECONDS` | No | Maximum pooled connection age before replacement. | Defaults to `1800`; set below infrastructure idle-connection limits. |
 | `DATABASE_CONNECT_TIMEOUT_SECONDS` | No | PostgreSQL connection establishment timeout. | Defaults to `10`. |
 | `DATABASE_STATEMENT_TIMEOUT_MS` | No | PostgreSQL server-side timeout applied to each connection. | Defaults to `30000`; tune from measured production queries. |
-| `CONTROL_PLANE_API_KEY` | Yes | Legacy local API-key shim. | Replace with real auth before production; never use `dev-control-plane-key`. |
-| `CONTROL_PLANE_JWT_KEYS` | Yes | Comma-separated `key-id:secret` HS256 verification key ring; retain prior keys during token rollover. | Required in production; each secret must be at least 32 bytes and must be delivered as a secret. |
-| `CONTROL_PLANE_JWT_ISSUER` | No | Required JWT `iss` claim. | Required in production and must match the identity provider configuration. |
-| `CONTROL_PLANE_JWT_AUDIENCE` | No | Required JWT `aud` value for control-plane access. | Required in production; reject tokens minted for another service. |
+| `CONTROL_PLANE_API_KEY` | Yes | Legacy local API-key shim. | Development only; production browser requests require an OIDC-backed session. Never use `dev-control-plane-key` outside local development. |
+| `CONTROL_PLANE_JWT_KEYS` | Yes | Comma-separated `key-id:secret` HS256 key ring for control-plane browser sessions and accepted human bearer tokens. The first entry signs new sessions; retain prior keys during rollover. | Required in production; each secret must be at least 32 bytes and must be delivered as a secret. |
+| `CONTROL_PLANE_JWT_ISSUER` | No | Required `iss` claim for control-plane-issued sessions and accepted human bearer tokens. | Required in production; use the stable control-plane identity namespace. |
+| `CONTROL_PLANE_JWT_AUDIENCE` | No | Required `aud` value for control-plane access. | Required in production; reject tokens minted for another service. |
+| `OIDC_ENABLED` | No | Enables browser authorization-code login. | Must be `true` in production. |
+| `OIDC_ISSUER_URL` | No | Exact OIDC issuer used for discovery and ID-token verification. | Required non-local HTTPS URL. Discovery authorization, token, and JWKS endpoints must remain on this origin. |
+| `OIDC_CLIENT_ID` | No | Confidential OIDC client identifier. | Required in production and registered for the exact callback URL. |
+| `OIDC_CLIENT_SECRET` | Yes | Confidential OIDC client secret. | Required in production, at least 16 characters, and delivered from the managed secret backend. |
+| `OIDC_REDIRECT_URI` | No | Browser callback registered at the identity provider. | Required HTTPS URL with path `/api/v1/auth/oidc/callback`; query strings and fragments are rejected. |
+| `OIDC_SCOPES` | No | Space-separated authorization scopes. | Must include `openid`; defaults to `openid profile email`. |
+| `OIDC_HTTP_TIMEOUT_SECONDS` | No | Timeout for discovery, token, and JWKS requests. | Defaults to `5` and is bounded to 1–30 seconds. |
+| `OIDC_SESSION_TTL_SECONDS` | No | Maximum lifetime of a control-plane browser session. | Defaults to `3600`; the issued session never outlives the verified ID token. |
 | `CONTROL_PLANE_SERVICE_JWT_KEYS` | Yes | Separate comma-separated `key-id:secret` HS256 key ring for service-only bearer tokens. | Required in production; never reuse the human JWT key ring. |
 | `CONTROL_PLANE_SERVICE_API_KEY` | Yes | Legacy service API-key compatibility shim. | Leave unset in production; service routes require a registered, signed service bearer token instead. |
 | `CONTROL_PLANE_SERVICE_JWT_ISSUER` | No | Required service-token `iss` claim. | Required in production and must match the service identity issuer. |

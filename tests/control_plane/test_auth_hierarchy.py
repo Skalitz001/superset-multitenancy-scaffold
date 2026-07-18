@@ -13,6 +13,7 @@ from sqlalchemy.pool import StaticPool
 from src.control_plane.app.db.session import Base, get_db
 from src.control_plane.app.main import app
 from src.control_plane.app.models.entities import PlatformRole, RevokedSession, Secret, ServiceToken, Status, SupersetInstance, Tenant, User, UserTenantRole
+from src.control_plane.app.security.oidc import issue_browser_session
 
 API_HEADERS = {"X-Control-Plane-API-Key": "dev-control-plane-key"}
 
@@ -264,6 +265,7 @@ def _production_jwt_settings():
         control_plane_jwt_keys="active:production-jwt-secret-value-with-at-least-32-bytes,previous:previous-jwt-secret-value-with-at-least-32-bytes",
         control_plane_jwt_issuer="https://issuer.example.com",
         control_plane_jwt_audience="control-plane",
+        oidc_session_ttl_seconds=300,
     )
 
 
@@ -296,7 +298,7 @@ def test_production_rejects_api_key_fallback_and_invalid_jwt_claims(client, db_s
         json={"name": "API Key Tenant", "slug": "api-key-tenant"},
     )
     assert api_key_response.status_code == 401
-    assert "Bearer" in api_key_response.json()["detail"]
+    assert "Authenticated session" in api_key_response.json()["detail"]
 
     expired = _jwt_token("oidc-super-invalid", "production-jwt-secret-value-with-at-least-32-bytes", expires_at=int(time.time()) - 1)
     expired_response = client.post(
@@ -425,3 +427,64 @@ def test_super_admin_can_issue_and_rotate_registered_service_token(client, db_se
     assert old_context.status_code == 401
     assert new_context.status_code == 200
     assert new_context.json()["instance"]["id"] == instance.id
+
+
+def test_browser_session_cookie_authenticates_and_logout_revokes_it(client, db_session, monkeypatch):
+    settings = _production_jwt_settings()
+    monkeypatch.setattr("src.control_plane.app.security.auth.get_settings", lambda: settings)
+    super_user = db_session.query(User).filter_by(email="super@example.local").one()
+    super_user.external_identity_id = "oidc-browser-session"
+    db_session.commit()
+    token, _expires_at = issue_browser_session(
+        settings,
+        subject=super_user.external_identity_id,
+        identity_expires_at=int(time.time()) + 300,
+    )
+    client.cookies.set("cp_session", token)
+
+    session_response = client.get("/api/v1/auth/session")
+    assert session_response.status_code == 200
+    assert session_response.json()["id"] == super_user.id
+    assert session_response.json()["auth_mode"] == "browser_session"
+
+    logout_response = client.post("/api/v1/auth/logout")
+    assert logout_response.status_code == 204
+    claims = json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "=="))
+    assert db_session.query(RevokedSession).filter_by(jti=claims["jti"]).one().user_id == super_user.id
+    assert "cp_session=" in logout_response.headers["set-cookie"]
+    assert "Max-Age=0" in logout_response.headers["set-cookie"]
+
+
+def test_oidc_callback_binds_active_user_and_sets_secure_session_cookie(client, db_session, monkeypatch):
+    super_user = db_session.query(User).filter_by(email="super@example.local").one()
+    super_user.external_identity_id = "oidc-callback-user"
+    db_session.commit()
+    expires_at = int(time.time()) + 300
+    settings = SimpleNamespace(
+        app_env="production",
+        oidc_enabled=True,
+        oidc_issuer_url="https://idp.example.com",
+    )
+    monkeypatch.setattr("src.control_plane.app.api.routes.get_settings", lambda: settings)
+    monkeypatch.setattr(
+        "src.control_plane.app.api.routes.complete_authorization",
+        lambda *_args, **_kwargs: ({"sub": "oidc-callback-user", "exp": expires_at}, "/admin"),
+    )
+    monkeypatch.setattr(
+        "src.control_plane.app.api.routes.issue_browser_session",
+        lambda *_args, **_kwargs: ("signed-browser-session", expires_at),
+    )
+    client.cookies.set("cp_oidc_flow", "signed-flow", path="/api/v1/auth/oidc/callback")
+
+    response = client.get(
+        "/api/v1/auth/oidc/callback?code=one-time-code&state=expected-state",
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/admin"
+    set_cookie = response.headers["set-cookie"]
+    assert "cp_session=signed-browser-session" in set_cookie
+    assert "HttpOnly" in set_cookie
+    assert "Secure" in set_cookie
+    assert "SameSite=lax" in set_cookie

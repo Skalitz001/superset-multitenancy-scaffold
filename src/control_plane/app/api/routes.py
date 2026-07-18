@@ -8,13 +8,14 @@ import time
 from datetime import UTC, datetime, timedelta
 from ipaddress import ip_address
 from urllib.parse import urlsplit
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, Response
+from fastapi.responses import RedirectResponse
 from sqlalchemy import and_, or_, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from src.control_plane.app.db.session import get_db, SessionLocal
-from src.control_plane.app.core.alerting import emit_alert
+from src.control_plane.app.core.alerting import emit_alert, record_auth_failure
 from src.control_plane.app.core.config import get_settings
 from src.control_plane.app.core.metrics import metrics_registry
 from src.control_plane.app.core.request_context import get_request_id, reset_request_id, set_request_id
@@ -63,6 +64,7 @@ from src.control_plane.app.schemas.entities import (
 )
 from src.control_plane.app.security.auth import Actor, ServiceIdentity, get_current_actor, require_service_api_key
 from src.control_plane.app.security.hierarchy import ADMIN_RANK, can_assign_role, can_manage_tenant, get_descendant_tenant_ids, get_highest_scope_rank, has_global_super_admin
+from src.control_plane.app.security.oidc import BROWSER_SESSION_COOKIE, OIDCAuthenticationError, OIDC_CALLBACK_PATH, OIDC_FLOW_COOKIE, build_authorization_request, complete_authorization, issue_browser_session
 from src.control_plane.app.security.redaction import redact_sensitive_text
 from src.control_plane.app.services.audit import record_audit_event
 from src.control_plane.app.services.instance_lifecycle import allowed_instance_transitions
@@ -607,8 +609,116 @@ def _require_instance_visible(db: Session, actor: Actor, instance: SupersetInsta
         raise HTTPException(status_code=404, detail="Instance not found")
 
 
+@router.get("/auth/oidc/login", tags=["public"])
+def oidc_login(
+    next_path: str | None = Query(default=None, alias="next", max_length=2048),
+):
+    settings = get_settings()
+    if not settings.oidc_enabled:
+        raise HTTPException(status_code=404, detail="OIDC login is not enabled")
+    try:
+        authorization_url, flow_cookie = build_authorization_request(settings, next_path=next_path)
+    except (OIDCAuthenticationError, ValueError):
+        record_auth_failure("oidc_discovery_failed")
+        raise HTTPException(status_code=503, detail="Identity provider is unavailable")
+    response = RedirectResponse(authorization_url, status_code=302)
+    response.set_cookie(
+        OIDC_FLOW_COOKIE,
+        flow_cookie,
+        max_age=600,
+        path=OIDC_CALLBACK_PATH,
+        secure=settings.app_env.lower() in {"prod", "production"},
+        httponly=True,
+        samesite="lax",
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@router.get("/auth/oidc/callback", tags=["public"])
+def oidc_callback(
+    request: Request,
+    code: str | None = Query(default=None, max_length=4096),
+    state: str | None = Query(default=None, max_length=512),
+    error: str | None = Query(default=None, max_length=255),
+    db: Session = Depends(get_db),
+):
+    settings = get_settings()
+    if not settings.oidc_enabled:
+        raise HTTPException(status_code=404, detail="OIDC login is not enabled")
+    flow_cookie = request.cookies.get(OIDC_FLOW_COOKIE)
+    if error or not flow_cookie or not code or not state:
+        record_auth_failure("oidc_callback_rejected")
+        raise HTTPException(status_code=401, detail="OIDC login failed")
+    try:
+        claims, next_path = complete_authorization(
+            settings,
+            flow_cookie=flow_cookie,
+            state=state,
+            code=code,
+        )
+        user = (
+            db.query(User)
+            .filter(User.external_identity_id == claims["sub"], User.status == Status.active)
+            .first()
+        )
+        if user is None:
+            raise OIDCAuthenticationError("OIDC subject is not an active control-plane user")
+        session_token, expires_at = issue_browser_session(
+            settings,
+            subject=claims["sub"],
+            identity_expires_at=claims["exp"],
+        )
+    except (OIDCAuthenticationError, TypeError, ValueError):
+        record_auth_failure("oidc_callback_validation_failed")
+        raise HTTPException(status_code=401, detail="OIDC login failed")
+
+    record_audit_event(
+        db,
+        action="auth.oidc_login",
+        target_type="user",
+        target_id=str(user.id),
+        actor_user_id=user.id,
+        payload={"identity_provider": settings.oidc_issuer_url},
+        commit=False,
+    )
+    db.commit()
+    response = RedirectResponse(next_path, status_code=303)
+    secure_cookie = settings.app_env.lower() in {"prod", "production"}
+    response.set_cookie(
+        BROWSER_SESSION_COOKIE,
+        session_token,
+        max_age=max(0, expires_at - int(time.time())),
+        path="/",
+        secure=secure_cookie,
+        httponly=True,
+        samesite="lax",
+    )
+    response.delete_cookie(
+        OIDC_FLOW_COOKIE,
+        path=OIDC_CALLBACK_PATH,
+        secure=secure_cookie,
+        httponly=True,
+        samesite="lax",
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@router.get("/auth/session", tags=["public"])
+def current_browser_session(actor: Actor = Depends(get_current_actor)):
+    return {
+        "id": actor.user.id,
+        "email": actor.user.email,
+        "display_name": actor.user.display_name,
+        "status": actor.user.status.value,
+        "auth_mode": "browser_session" if actor.session_id else "development",
+    }
+
+
 @router.post("/auth/logout", status_code=204, tags=["public"])
 def logout_current_session(
+    response: Response,
     db: Session = Depends(get_db),
     actor: Actor = Depends(get_current_actor),
 ):
@@ -632,6 +742,14 @@ def logout_current_session(
                 commit=False,
             )
             db.commit()
+    settings = get_settings()
+    response.delete_cookie(
+        BROWSER_SESSION_COOKIE,
+        path="/",
+        secure=settings.app_env.lower() in {"prod", "production"},
+        httponly=True,
+        samesite="lax",
+    )
     return None
 
 

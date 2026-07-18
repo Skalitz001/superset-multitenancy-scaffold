@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Superset Multitenancy Control Plane</title>
   <meta name="description" content="Manage tenants, users, and Superset instances from a single dashboard.">
-  <link rel="stylesheet" href="/static/admin/styles.css?v=20260704-admin-confirmations">
+  <link rel="stylesheet" href="/static/admin/styles.css?v=20260718-oidc-session">
 </head>
 <body>
 
@@ -78,6 +78,7 @@
           <strong>Loading operator</strong>
           <small>Resolving role scope</small>
         </div>
+        <button type="button" class="btn btn-secondary btn-sm" id="logoutButton" hidden>Sign out</button>
       </div>
     </aside>
 
@@ -821,6 +822,6 @@
     </main>
   </div>
 
-  <script src="/static/admin/app.js?v=20260704-admin-confirmations"></script>
+  <script src="/static/admin/app.js?v=20260718-oidc-session"></script>
 </body>
 </html>

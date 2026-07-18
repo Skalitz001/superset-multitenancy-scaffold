@@ -33,6 +33,11 @@ def test_production_settings_reject_development_defaults():
     assert "TENANT_RUNTIME_ROOT" in message
     assert "TENANT_BASE_DOMAIN" in message
     assert "TENANT_PROXY_CONTAINER" in message
+    assert "OIDC_ENABLED" in message
+    assert "OIDC_ISSUER_URL" in message
+    assert "OIDC_CLIENT_ID" in message
+    assert "OIDC_CLIENT_SECRET" in message
+    assert "OIDC_REDIRECT_URI" in message
 
 
 def test_production_settings_accept_non_development_values():
@@ -43,6 +48,11 @@ def test_production_settings_accept_non_development_values():
         control_plane_jwt_keys="active:production-jwt-secret-value-with-at-least-32-bytes",
         control_plane_jwt_issuer="https://issuer.example.com",
         control_plane_jwt_audience="control-plane",
+        oidc_enabled=True,
+        oidc_issuer_url="https://idp.example.com",
+        oidc_client_id="control-plane-browser",
+        oidc_client_secret="production-oidc-client-secret",
+        oidc_redirect_uri="https://control.example.com/api/v1/auth/oidc/callback",
         control_plane_service_jwt_keys="active:production-service-jwt-secret-value-with-at-least-32-bytes",
         control_plane_service_jwt_issuer="https://service-issuer.example.com",
         control_plane_service_jwt_audience="control-plane-service",

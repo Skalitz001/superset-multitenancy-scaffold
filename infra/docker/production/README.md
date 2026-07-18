@@ -41,6 +41,9 @@ that record before production exposure.
   Superset destination allowlist. Set `TENANT_RUNTIME_ROOT` to a private host
   directory outside the source checkout for generated tenant Compose/config
   artifacts.
+- A confidential OIDC client registered with the exact HTTPS callback
+  `/api/v1/auth/oidc/callback`. Deliver its client secret through the protected
+  environment file and complete the provider login/logout drill in staging.
 - DNS for `CONTROL_PLANE_HOST` pointing to the reverse proxy and firewall rules
   allowing only intended TLS/HTTP ingress and operator access.
 - A wildcard DNS record for `*.<TENANT_BASE_DOMAIN>` pointing to the same proxy.
